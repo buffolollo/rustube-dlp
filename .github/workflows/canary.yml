@@ -1,8 +1,12 @@
-name: Canary (breakage detection)
+name: CI (scheduled build sanity)
 
-# Runs every 6 hours (and on demand). On failure, opens/updates a
-# deduplicated GitHub issue per failure class (label: breakage).
-# On success, closes open breakage issues. See docs/AUTOMATION.md.
+# Every 6 hours: build + test sanity only.
+#
+# NOTE: the authoritative breakage canary (scripts/canary.sh) does NOT run
+# here — GitHub-hosted runner IPs are bot-blocked by YouTube (verified
+# 2026-12-15: every client answered Video unavailable / LOGIN_REQUIRED).
+# Detection runs locally via the session automation (see docs/AUTOMATION.md),
+# which executes scripts/canary.sh from the always-on dev server.
 
 on:
   schedule:
@@ -11,80 +15,15 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
-  canary:
+  build-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
-      - name: Install ffmpeg (ffprobe for download check)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Build
         run: cargo build --release
-      - name: Run canary
-        id: canary
-        env:
-          YTDLP_BIN: ./target/release/rustube-dlp
-          CANARY_REPORT: canary-report.json
-        run: |
-          set +e
-          ./scripts/canary.sh > canary.log 2>&1
-          rc=$?
-          cat canary.log
-          echo "rc=$rc" >> "$GITHUB_OUTPUT"
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: canary-report
-          path: |
-            canary-report.json
-            canary.log
-      - name: Ensure breakage label
-        if: steps.canary.outputs.rc != '0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh label create breakage --color B60205 --description "YouTube breakage detected by canary" --force || true
-      - name: Open/update breakage issues
-        if: steps.canary.outputs.rc != '0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          for cls in $(grep '^FAILCLASS' canary.log | awk '{print $2}' | sort -u); do
-            title="breakage: $cls"
-            {
-              echo "Automated canary detected failure class \`$cls\` at $(date -u +%Y-%m-%dT%H:%M:%SZ)."
-              echo
-              echo '```json'
-              python3 -c "import json,sys; d=json.load(open('canary-report.json')); print(json.dumps([c for c in d['checks'] if c['class']==sys.argv[1]],indent=1))" "$cls"
-              echo '```'
-              echo
-              echo '```'
-              tail -40 canary.log
-              echo '```'
-              echo
-              echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-              echo "Fix playbook: docs/AUTOMATION.md"
-            } > issue-body.md
-            num=$(gh issue list --label breakage --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-            if [ -n "$num" ]; then
-              echo "Updating existing issue #$num for $cls"
-              gh issue comment "$num" --body-file issue-body.md
-            else
-              echo "Creating issue for $cls"
-              gh issue create --label breakage --title "$title" --body-file issue-body.md
-            fi
-          done
-      - name: Close breakage issues on green
-        if: steps.canary.outputs.rc == '0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for num in $(gh issue list --label breakage --state open --json number --jq '.[].number'); do
-            gh issue close "$num" --comment "Canary green at $(date -u +%Y-%m-%dT%H:%M:%SZ) — closing automatically."
-          done
-          echo "canary green"
+      - name: Test
+        run: cargo test

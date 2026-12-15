@@ -7,17 +7,26 @@ breakage early, reports it in the working session, and fixes it unattended.
 ## Flow
 
 ```
-GitHub Actions cron (every 6h) ──▶ scripts/canary.sh
-                                        │ pass ──▶ close breakage issues
-                                        │ fail ──▶ open/update `breakage: <class>` GitHub issue
-Session automation (every 6h) ──▶ polls open breakage issues ──▶ posts issue here
+Session automation (every 6h, always-on server)
+        │
+        ▼
+scripts/canary.sh  (local residential IP — authoritative detection)
+        │ pass ──▶ done (one-line summary)
+        │ fail ──▶ open/update `breakage: <class>` GitHub issue, then fix loop below
+        ▼
 Agent fix loop (this session) ──▶ diagnose ─▶ fix ─▶ canary green ─▶ rebuild all targets
                                   ─▶ direct commit to main ─▶ auto-tag patch release
 ```
 
 The OpenCode server is always active, so the session automation runs even
-when the maintainer is away. GitHub Actions provides durable detection
-independent of the local machine.
+when the maintainer is away.
+
+> **Why not GitHub Actions for detection?** Verified 2026-12-15: hosted
+> runner IPs (datacenter ranges) are bot-blocked by YouTube — every client
+> answers `Video unavailable` / `LOGIN_REQUIRED` there, while the same
+> canary is fully green locally. `.github/workflows/canary.yml` therefore
+> runs only scheduled build+test sanity; breakage *detection* is the local
+> canary above. (A self-hosted runner on this server would also work.)
 
 ## Canary (`scripts/canary.sh`)
 
@@ -89,6 +98,6 @@ YTDLP_BIN=./target/release/rustube-dlp ./scripts/canary.sh
 | Artifact | Purpose |
 |---|---|
 | `scripts/canary.sh` | Detection + classification + report |
-| `.github/workflows/canary.yml` | 6h cron, issue dedup/creation/closure |
+| `.github/workflows/canary.yml` | 6h scheduled build+test sanity (detection is local — runner IPs are bot-blocked) |
 | `docs/AUTOMATION.md` | This playbook |
 | Session automation `rustube-dlp breakage watcher` | Polls `breakage` issues every 6h and kicks off the fix loop in-session |
