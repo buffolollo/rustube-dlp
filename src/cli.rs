@@ -20,6 +20,10 @@ pub struct Cli {
     #[arg(short = 'j', long = "dump-json")]
     pub dump_json: bool,
 
+    /// Dump the info dict as a single JSON object (-J, like yt-dlp)
+    #[arg(short = 'J', long = "dump-single-json")]
+    pub dump_single_json: bool,
+
     /// Write info JSON to <title>.info.json
     #[arg(long = "write-info-json")]
     pub write_info_json: bool,

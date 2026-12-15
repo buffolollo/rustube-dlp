@@ -90,7 +90,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
             print_formats(&info);
             continue;
         }
-        if cli.dump_json {
+        if cli.dump_json || cli.dump_single_json {
             println!("{}", serde_json::to_string_pretty(&info)?);
             continue;
         }
