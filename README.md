@@ -1,4 +1,4 @@
-# ytdlp-rust
+# rustube-dlp
 
 A native **yt-dlp in pure Rust** — YouTube / YouTube Music only.
 **No Python. No JavaScript runtime. No JS engine. No external interpreter processes.**
@@ -26,8 +26,8 @@ audio extraction/transcoding.
 | `-g` stream URL | ✅ direct googlevideo URL (VisionOS, uncapped); SABR URL only if legacy is capped |
 | HLS fallback (`m3u8_native` synthesis + segment download) | ✅ for SABR-only/capped videos |
 | Premium-afterparty canonical redirects | ✅ followed generically |
-| Android build (`aarch64-linux-android`) | ✅ `scripts/build-android.sh` → `dist/ytdlp-rust-android-arm64` |
-| Windows build (`x86_64-pc-windows-gnu`) | ✅ `scripts/build-windows.sh` → `dist/ytdlp-rust-windows-x64.exe` |
+| Android build (`aarch64-linux-android`) | ✅ `scripts/build-android.sh` → `dist/rustube-dlp-android-arm64` |
+| Windows build (`x86_64-pc-windows-gnu`) | ✅ `scripts/build-windows.sh` → `dist/rustube-dlp-windows-x64.exe` |
 | Playlists, subtitles, thumbnails, cookies | 🚧 roadmap (flags accepted where harmless) |
 
 ### Why it works today without running any JS
@@ -61,7 +61,7 @@ token). WEB is therefore last-resort, behind the transpiler (below).
 
 ```sh
 cargo build --release
-./target/release/ytdlp-rust --help
+./target/release/rustube-dlp --help
 ```
 
 ### Android (aarch64-linux-android)
@@ -69,7 +69,7 @@ cargo build --release
 ```sh
 rustup target add aarch64-linux-android
 # NDK: download android-ndk-r27c-linux.zip from dl.google.com and unzip into .tools/
-./scripts/build-android.sh        # -> dist/ytdlp-rust-android-arm64 (API 21+)
+./scripts/build-android.sh        # -> dist/rustube-dlp-android-arm64 (API 21+)
 # or with an installed NDK:
 ANDROID_NDK_HOME=/path/to/ndk ./scripts/build-android.sh
 ```
@@ -87,7 +87,7 @@ Android ffmpeg build on PATH, plain downloads work without it).
 rustup target add x86_64-pc-windows-gnu
 # llvm-mingw: download llvm-mingw-*-ucrt-ubuntu-*-x86_64.tar.xz from
 # github.com/mstorsjo/llvm-mingw releases and extract into .tools/
-./scripts/build-windows.sh        # -> dist/ytdlp-rust-windows-x64.exe
+./scripts/build-windows.sh        # -> dist/rustube-dlp-windows-x64.exe
 ```
 
 Uses llvm-mingw's clang as the linker with `crt-static` (only Windows
@@ -99,21 +99,21 @@ from compiler-rt/libunwind, which Rust's GNU target expects). Put an
 
 ```sh
 # list formats / dump JSON (no download)
-ytdlp-rust -F  "https://music.youtube.com/watch?v=xxxxxxxxxxx"
-ytdlp-rust -j  "https://www.youtube.com/watch?v=xxxxxxxxxxx"
+rustube-dlp -F  "https://music.youtube.com/watch?v=xxxxxxxxxxx"
+rustube-dlp -j  "https://www.youtube.com/watch?v=xxxxxxxxxxx"
 
 # best merged video+audio (default), or a specific format
-ytdlp-rust "https://www.youtube.com/watch?v=xxxxxxxxxxx"
-ytdlp-rust -f 18 "URL"
-ytdlp-rust -f "bestvideo[height<=720]+bestaudio/best" "URL"
+rustube-dlp "https://www.youtube.com/watch?v=xxxxxxxxxxx"
+rustube-dlp -f 18 "URL"
+rustube-dlp -f "bestvideo[height<=720]+bestaudio/best" "URL"
 
 # audio only, from YouTube Music
-ytdlp-rust -x --audio-format mp3 "https://music.youtube.com/watch?v=xxxxxxxxxxx"
+rustube-dlp -x --audio-format mp3 "https://music.youtube.com/watch?v=xxxxxxxxxxx"
 
 # output control
-ytdlp-rust -o "%(uploader)s - %(title)s.%(ext)s" -P ~/Music "URL"   # -P accepts any dir you choose
-ytdlp-rust -N 16 "URL"        # 16 parallel ranged chunks
-ytdlp-rust --youtube-client android,ios "URL"
+rustube-dlp -o "%(uploader)s - %(title)s.%(ext)s" -P ~/Music "URL"   # -P accepts any dir you choose
+rustube-dlp -N 16 "URL"        # 16 parallel ranged chunks
+rustube-dlp --youtube-client android,ios "URL"
 ```
 
 Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
@@ -174,7 +174,7 @@ scripts/
 Release profile: `opt-level=3`, fat LTO, `codegen-units=1`, stripped.
 Network stack is reqwest + rustls + HTTP/2 — no OpenSSL, no Python, no Node.
 
-Player cache: `./.cache/ytdlp-rust/player/<player-id>/base.js`
+Player cache: `./.cache/rustube-dlp/player/<player-id>/base.js`
 (project-local; override with `YTDLP_RUST_CACHE_DIR`).
 
 ## ⚡ Benchmark vs original yt-dlp

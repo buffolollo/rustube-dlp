@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile ytdlp-rust for Android (aarch64-linux-android, API 21+).
+# Cross-compile rustube-dlp for Android (aarch64-linux-android, API 21+).
 #
 # Prerequisites (one-time):
 #   rustup target add aarch64-linux-android
@@ -8,7 +8,7 @@
 #     * env ANDROID_NDK_HOME / ANDROID_HOME/ndk/<version> pointing at an NDK.
 #
 # Usage:
-#   ./scripts/build-android.sh            # release build -> dist/ytdlp-rust-android-arm64
+#   ./scripts/build-android.sh            # release build -> dist/rustube-dlp-android-arm64
 #   API_LEVEL=24 ./scripts/build-android.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -68,8 +68,8 @@ echo "Linker:   $BIN/${TRIPLE}-clang"
 cargo build --target "$TARGET" --release "$@"
 
 mkdir -p dist
-OUT="dist/ytdlp-rust-android-arm64"
-cp "target/${TARGET}/release/ytdlp-rust" "$OUT"
+OUT="dist/rustube-dlp-android-arm64"
+cp "target/${TARGET}/release/rustube-dlp" "$OUT"
 if command -v llvm-strip >/dev/null 2>&1; then llvm-strip "$OUT"; elif [ -x "$BIN/llvm-strip" ]; then "$BIN/llvm-strip" "$OUT"; fi
 
 echo "Built: $OUT"

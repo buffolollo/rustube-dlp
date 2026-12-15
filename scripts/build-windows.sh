@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile ytdlp-rust for Windows x86_64 (windows-gnu target, static CRT).
+# Cross-compile rustube-dlp for Windows x86_64 (windows-gnu target, static CRT).
 #
 # Prerequisites (one-time):
 #   rustup target add x86_64-pc-windows-gnu
@@ -9,7 +9,7 @@
 #     * x86_64-w64-mingw32-clang already on PATH.
 #
 # Usage:
-#   ./scripts/build-windows.sh          # -> dist/ytdlp-rust-windows-x64.exe
+#   ./scripts/build-windows.sh          # -> dist/rustube-dlp-windows-x64.exe
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -65,8 +65,8 @@ echo "Linker:     $BIN/${HOST_TRIPLE}-clang"
 cargo build --target "$TARGET" --release "$@"
 
 mkdir -p dist
-OUT="dist/ytdlp-rust-windows-x64.exe"
-cp "target/${TARGET}/release/ytdlp-rust.exe" "$OUT"
+OUT="dist/rustube-dlp-windows-x64.exe"
+cp "target/${TARGET}/release/rustube-dlp.exe" "$OUT"
 STRIP="$BIN/${HOST_TRIPLE}-strip"
 [ -x "$STRIP" ] || STRIP="$BIN/llvm-strip"
 [ -x "$STRIP" ] && "$STRIP" "$OUT" || true

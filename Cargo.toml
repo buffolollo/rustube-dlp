@@ -1,5 +1,5 @@
 [package]
-name = "ytdlp-rust"
+name = "rustube-dlp"
 version = "0.1.0"
 edition = "2024"
 description = "Native yt-dlp in pure Rust — YouTube / YouTube Music only, no Python, no JavaScript runtime"

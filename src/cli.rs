@@ -3,7 +3,7 @@ use clap::Parser;
 /// Native yt-dlp in pure Rust. YouTube / YouTube Music only.
 /// No Python. No JavaScript runtime. No external JS engine.
 #[derive(Parser, Debug, Clone)]
-#[command(name = "ytdlp-rust", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music only)", long_about = None)]
+#[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music only)", long_about = None)]
 pub struct Cli {
     /// URL or video ID(s) to download. YouTube / youtu.be / music.youtube.com / shorts.
     pub urls: Vec<String>,

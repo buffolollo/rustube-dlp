@@ -1,6 +1,6 @@
 //! Player JS fetching/caching + pure-Rust sig/n handling.
 //!
-//! Cache lives in `./.cache/ytdlp-rust/player/<player-id>/base.js`
+//! Cache lives in `./.cache/rustube-dlp/player/<player-id>/base.js`
 //! (project-local, per workspace rules — no /tmp, no $HOME cache in v1).
 //! Set YTDLP_RUST_CACHE_DIR to override (must still be inside the project).
 
@@ -22,7 +22,7 @@ fn cache_dir() -> PathBuf {
     if let Ok(d) = std::env::var("YTDLP_RUST_CACHE_DIR") {
         if !d.is_empty() { return PathBuf::from(d); }
     }
-    PathBuf::from(".cache").join("ytdlp-rust").join("player")
+    PathBuf::from(".cache").join("rustube-dlp").join("player")
 }
 
 fn player_id_from_url(url: &str) -> String {

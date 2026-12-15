@@ -52,7 +52,7 @@ async fn run(cli: cli::Cli) -> Result<()> {
         for line in text.lines() { let l = line.trim(); if !l.is_empty() && !l.starts_with('#') { urls.push(l.to_string()); } }
     }
     if urls.is_empty() {
-        anyhow::bail!("no URL given. Usage: ytdlp-rust [OPTIONS] URL...  (try --help)");
+        anyhow::bail!("no URL given. Usage: rustube-dlp [OPTIONS] URL...  (try --help)");
     }
 
     let http = build_http(&cli)?;
