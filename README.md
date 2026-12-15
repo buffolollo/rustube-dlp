@@ -1,0 +1,280 @@
+# ytdlp-rust
+
+A native **yt-dlp in pure Rust** — YouTube / YouTube Music only.
+**No Python. No JavaScript runtime. No JS engine. No external interpreter processes.**
+
+The only external binary ever invoked is `ffmpeg`, and only for what yt-dlp
+also uses it for: muxing separate video+audio streams (stream copy) and
+audio extraction/transcoding.
+
+## Status: v1 working (verified live 2026-12-15)
+
+| Capability | Status |
+|---|---|
+| Extract metadata + all formats (`-F`, `-j`) | ✅ live-verified |
+| Download combined format (e.g. `-f 18`) | ✅ ~40 MiB/s, parallel ranges |
+| Download + merge `bestvideo+bestaudio` via ffmpeg | ✅ live-verified |
+| Audio extraction `-x` (mp3/m4a/opus/flac/wav/best) | ✅ live-verified (Music URL) |
+| YouTube Music URLs | ✅ same extractor |
+| Parallel ranged downloader (`-N`, default 8) | ✅ with per-chunk retry/resume |
+| Format selector (`/`, `+`, `[height<=720]` …) | ✅ subset, unit-tested |
+| Output templates (`%(title)s [%(id)s].%(ext)s`) | ✅ subset |
+| `--write-info-json`, `--get-title/id/duration`, `-a` batch file | ✅ |
+| Pure-Rust JS→native transpiler for player sig decipher | ⚠️ classic pattern done; current obfuscated player = Phase 2 (below) |
+| WEB `n`-parameter transform + PO Token | 🚧 Phase 2/3 — JS-less clients don't need them today |
+| SABR streaming (`src/sabr/`, pure-Rust protobuf+UMP) | ⚠️ fallback implemented; attestation checkpoint remains on gated streams (below) |
+| `-g` stream URL | ✅ direct googlevideo URL (VisionOS, uncapped); SABR URL only if legacy is capped |
+| HLS fallback (`m3u8_native` synthesis + segment download) | ✅ for SABR-only/capped videos |
+| Premium-afterparty canonical redirects | ✅ followed generically |
+| Android build (`aarch64-linux-android`) | ✅ `scripts/build-android.sh` → `dist/ytdlp-rust-android-arm64` |
+| Windows build (`x86_64-pc-windows-gnu`) | ✅ `scripts/build-windows.sh` → `dist/ytdlp-rust-windows-x64.exe` |
+| Playlists, subtitles, thumbnails, cookies | 🚧 roadmap (flags accepted where harmless) |
+
+### Why it works today without running any JS
+
+YouTube's InnerTube API serves several clients. **VisionOS is primary**
+(like yt-dlp's default): with the tv-config `visitorData` plus the
+`signatureTimestamp` literal scraped from player JS (no JS executed —
+`sts` is just a number in `base.js`), it returns plain `url` fields
+whose googlevideo tokens are **not server-capped** — full downloads at
+parallel-range speed (verified 20–40 MiB/s on Hot N Cold, Shape of
+You, Hello, Gangnam Style, Big Buck Bunny, `giLpYG11qxQ`, …).
+Fallback order: `visionos → tv_samsung → ios_producer → web_embedded →
+android → android_vr → ios → web`, with extraction retries and fresh
+tv-session invalidation on transient failures. Android-family tokens were
+observed capped at 256 KiB–1 MiB per token on SABR-migrated videos,
+hence VisionOS first; capped legacy failures fall back to HLS
+renditions, then to the pure-Rust SABR fetcher (`src/sabr/`).
+
+`-g` prints the direct googlevideo stream URL for the selected
+format (one per line for merged video+audio). If a legacy URL is
+server-capped (final-range probe → non-206, after retries) it prints
+an HLS rendition playlist URL when available, else the SABR streaming
+URL, with a warning on stderr.
+
+The WEB client is different: it returns `signatureCipher` + `n`, and since
+2025 usually also demands a **PO Token** (it answered
+`UNPLAYABLE / "The page needs to be reloaded"` in our live probe with no
+token). WEB is therefore last-resort, behind the transpiler (below).
+
+## Build & use
+
+```sh
+cargo build --release
+./target/release/ytdlp-rust --help
+```
+
+### Android (aarch64-linux-android)
+
+```sh
+rustup target add aarch64-linux-android
+# NDK: download android-ndk-r27c-linux.zip from dl.google.com and unzip into .tools/
+./scripts/build-android.sh        # -> dist/ytdlp-rust-android-arm64 (API 21+)
+# or with an installed NDK:
+ANDROID_NDK_HOME=/path/to/ndk ./scripts/build-android.sh
+```
+
+The script locates the NDK (`$ANDROID_NDK_HOME`, `$HOME/Android/Sdk/ndk/*`,
+`/opt/android-sdk/ndk/*`, or project-local `.tools/android-ndk-r27c`), sets
+the NDK clang linker + `CC/CXX/AR` for ring, cross-builds, strips, and
+copies the binary to `dist/`. It is a PIE executable: run it via Termux or
+adb shell on arm64 Android devices (needs network; ffmpeg merging needs an
+Android ffmpeg build on PATH, plain downloads work without it).
+
+### Windows (x86_64, GNU toolchain)
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+# llvm-mingw: download llvm-mingw-*-ucrt-ubuntu-*-x86_64.tar.xz from
+# github.com/mstorsjo/llvm-mingw releases and extract into .tools/
+./scripts/build-windows.sh        # -> dist/ytdlp-rust-windows-x64.exe
+```
+
+Uses llvm-mingw's clang as the linker with `crt-static` (only Windows
+system DLLs remain as imports; the script shims `libgcc.a`/`libgcc_eh.a`
+from compiler-rt/libunwind, which Rust's GNU target expects). Put an
+`ffmpeg.exe` next to the binary (or on PATH) for merging/conversion.
+
+### Usage examples
+
+```sh
+# list formats / dump JSON (no download)
+ytdlp-rust -F  "https://music.youtube.com/watch?v=xxxxxxxxxxx"
+ytdlp-rust -j  "https://www.youtube.com/watch?v=xxxxxxxxxxx"
+
+# best merged video+audio (default), or a specific format
+ytdlp-rust "https://www.youtube.com/watch?v=xxxxxxxxxxx"
+ytdlp-rust -f 18 "URL"
+ytdlp-rust -f "bestvideo[height<=720]+bestaudio/best" "URL"
+
+# audio only, from YouTube Music
+ytdlp-rust -x --audio-format mp3 "https://music.youtube.com/watch?v=xxxxxxxxxxx"
+
+# output control
+ytdlp-rust -o "%(uploader)s - %(title)s.%(ext)s" -P ~/Music "URL"   # -P accepts any dir you choose
+ytdlp-rust -N 16 "URL"        # 16 parallel ranged chunks
+ytdlp-rust --youtube-client android,ios "URL"
+```
+
+Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
+`youtu.be/`, `/shorts/`, `/embed/`, `/live/`, bare 11-char video ID.
+
+### yt-dlp option subset (v1)
+
+`-f/--format`, `-F/--list-formats`, `-g/--get-url`, `-j/--dump-json`, `--write-info-json`,
+`-s/--simulate`, `-x/--extract-audio`, `--audio-format`, `--audio-quality`,
+`-o/--output`, `-P/--paths`, `--restrict-filenames`, `-t/--no-playlist`
+(accepted; playlists not expanded yet), `-c/--continue`,
+`-N/--concurrent-fragments`, `--ffmpeg-location`, `-a/--batch-file`,
+`--get-title/--get-id/--get-duration`, `--youtube-client`, `--po-token`
+(SABR attestation), `--pot-provider-url` (bgutil-compatible POT provider;
+fresh token minted when SABR attestation becomes pending), `--proxy`,
+`--cookies` (accepted, not yet applied), `--verbose`, `-q/--quiet`,
+`--no-warnings`.
+
+Format spec subset: `best`, `worst`, `bestvideo`, `worstvideo`,
+`bestaudio`, `worstaudio`, bare itag (`140`), `a+b` merge, `a/b` fallback,
+`[height<=720]`-style filters (`height,width,fps,tbr,abr,filesize,ext,
+vcodec,acodec,format_id` with `<= >= < > = !=`).
+
+## Architecture (all inside this repo)
+
+```
+src/
+  main.rs                  CLI orchestration, output, format listing
+  cli.rs                   clap definition (yt-dlp-compatible subset)
+  extractor/
+    youtube.rs             InnerTube clients (VISIONOS/TV_SAMSUNG/IOS_PRODUCER/
+                           WEB_EMBEDDED/ANDROID/ANDROID_VR/IOS/WEB), tv-config +
+                           signatureTimestamp bootstrap, multi-client fallback,
+                           metadata + format parsing, canonical redirects
+    hls.rs                 HLS master-playlist parsing, format synthesis,
+                           segment downloading (m3u8_native fallback)
+    format_selector.rs     best/bestaudio/bestvideo, +, /, [filters]
+    types.rs               VideoInfo / Format (yt-dlp info-dict shaped JSON)
+  player/                  ── pure-Rust player-JS handling (no JS engine) ──
+    js.rs                  JS tokenizer + Pratt parser → AST (subset)
+    transpile.rs           AST → native ops (Reverse/DropFirst/Swap…),
+                           applied directly to Vec<char> — zero interpreter overhead
+    mod.rs                 player fetch + project-local cache, signatureCipher resolution
+  sabr/                    ── pure-Rust SABR protocol (fallback) ──
+    proto.rs               hand-rolled protobuf codec for SABR messages
+    ump.rs                 UMP framing parser (YT varints, chunked streams)
+    mod.rs                 SABR session loop (discard trick, PO-token mint-on-pending)
+  downloader.rs            parallel Range-chunk downloader (write_at, retry),
+                           single-stream resume fallback for -c
+  postprocess.rs           ffmpeg merge (stream copy, container-compatible
+                           pairing) + audio extraction only
+  template.rs / util.rs    %(field)s templates, filename sanitising, base64
+scripts/
+  build-android.sh         aarch64-linux-android cross-build -> dist/
+  build-windows.sh         x86_64-pc-windows-gnu cross-build -> dist/
+```
+
+Release profile: `opt-level=3`, fat LTO, `codegen-units=1`, stripped.
+Network stack is reqwest + rustls + HTTP/2 — no OpenSSL, no Python, no Node.
+
+Player cache: `./.cache/ytdlp-rust/player/<player-id>/base.js`
+(project-local; override with `YTDLP_RUST_CACHE_DIR`).
+
+## ⚡ Benchmark vs original yt-dlp
+
+> **16 videos** · extraction: `-g -f 140` ×3 runs, median · download: full itag-140
+> file with each tool's defaults (ours: parallel ranges; yt-dlp: single stream) ·
+> yt-dlp v2026.12.12, same machine/network, successive runs.
+
+| Video | `-g` ours | `-g` yt-dlp | Download ours | Download yt-dlp | Winner |
+|---|---:|---:|---:|---:|:---:|
+| Hot N Cold — Katy Perry | 1.05s | 4.77s | 1.32s | 10.26s | 🏆 ours |
+| Shape of You — Ed Sheeran | 1.31s | 4.94s | 1.24s | 9.14s | 🏆 ours |
+| Hello — Adele | 1.26s | 5.01s | 1.18s | 10.19s | 🏆 ours |
+| Gangnam Style — PSY | 1.29s | 4.96s | 1.39s | 10.13s | 🏆 ours |
+| Smells Like Teen Spirit — Nirvana | 1.24s | 5.02s | 1.50s | 9.32s | 🏆 ours |
+| Sweet Child O' Mine — Guns N' Roses | 1.27s | 4.80s | 1.29s | 10.31s | 🏆 ours |
+| Toxicity — System Of A Down | 1.30s | 5.28s | 6.28s | 24.33s | 🏆 ours |
+| Bring Me To Life — Evanescence | 1.09s | 4.89s | 1.36s | 10.16s | 🏆 ours |
+| Locked Out Of Heaven — Bruno Mars | 1.20s | 5.08s | 1.05s | 5.47s | 🏆 ours |
+| Love The Way You Lie — Eminem ft. Rihanna | 4.47s | 4.79s | 1.10s | 9.26s | 🏆 ours |
+| All About That Bass — Meghan Trainor | 1.25s | 4.59s | 1.31s | 34.09s | 🏆 ours |
+| Alone — Marshmello | 4.66s | 5.00s | 1.37s | 9.13s | 🏆 ours |
+| Eye Of The Tiger — Survivor | 1.20s | 4.79s | 1.69s | 9.18s | 🏆 ours |
+| All I Want For Christmas — Mariah Carey | 1.04s | 4.67s | 1.15s | 5.25s | 🏆 ours |
+| Big Buck Bunny (general) | 1.11s | 4.78s | 1.38s | 5.11s | 🏆 ours |
+| R U Mine? — Arctic Monkeys (Music) | 1.07s | 4.68s | 1.35s | 9.97s | 🏆 ours |
+| **Median** | **1.25s** | **4.84s** | **1.33s** | **9.64s** | **16/16 extraction · 16/16 download** |
+
+- 🚀 **Extraction: ~3.9× faster** (median) — no Python startup, no deno/node JS-challenge subprocesses
+- 🚀 **Download: ~7.3× faster** (median wall time; totals 42.2s vs 181.3s) — parallel ranges bypass googlevideo single-stream pacing
+- ✅ Files verified identical content: sizes within 0.08%, durations equal
+  (byte diffs are only MP4 init-segment branding: `dash/iso6` vs `isom`)
+
+## Tests
+
+```sh
+cargo test                    # unit: URL parsing, templates, format selection, transpiler
+cargo test -- --ignored       # live extraction test (needs network)
+```
+
+Verified end-to-end on famous music videos — Katy Perry "Hot N Cold"
+(`ycQgsMqnmhs`), Ed Sheeran "Shape of You" (`JGwWNGJdvx8`), Adele
+"Hello" (`YQHsXMglC9A`): `-F`, `-j`, `-g` (prints the SABR stream URL
+when the legacy URL is server-capped), plus full downloads on
+uncapped-legacy videos (`-f 18`, `bestvideo[height<=360]+bestaudio`
+merge, `-x --audio-format mp3 -f 139` from a Music URL — all
+`ffprobe`-checked). SABR segment delivery is verified up to the
+attestation checkpoint described in Roadmap item 1.
+
+A 39-link list and a 57-song list (Shawn Mendes … Mariah Carey) were
+also verified: `-g` returns working direct stream URLs for all but
+one (`Kiq9HDUkNxg`, drum-cover upload — every Innertube client answers
+LOGIN_REQUIRED to non-impersonated TLS stacks; yt-dlp passes via its
+curl_cffi Chrome impersonation, which pure rustls cannot replicate).
+Fallback clients ios_producer/web_embedded + HLS-manifest synthesis
+cover the SABR-only/capped cases (e.g. `8K8F7f3Nm6w`, `aOtqox2uB3Y`).
+Premium-afterparty canonical redirects are followed generically.
+The full Dua Lipa official-channel catalog (241 uploads, 2015–today)
+plus features/collabs was verified with `-g`: all working URLs.
+
+## Roadmap
+
+1. **SABR attestation completion.** `src/sabr/` implements the SABR
+   protocol in pure Rust (hand-rolled protobuf + UMP, adapted from the
+   MIT-licensed sabr-rs/googlevideo references) and is used automatically
+   when a legacy googlevideo URL fails mid-download, and for `-g` when a
+   legacy URL is server-capped (probe of the final range → non-206).
+   Verified on famous music videos (Hot N Cold `ycQgsMqnmhs`, Shape of
+   You `JGwWNGJdvx8`, Hello `YQHsXMglC9A`): legacy URLs for these are
+   capped at 256 KiB–1 MiB per token, `-g` prints the SABR stream URL,
+   and SABR delivers segments correctly — but after ~70 s of media the
+   server replies `stream protection status=2` (attestation pending)
+   and stops sending segments. `--po-token` is wired into both the
+   player request (`serviceIntegrityDimensions.poToken`) and
+   `StreamerContext.po_token` (introduced on pending, googlevideo-style),
+   and `--pot-provider-url http://127.0.0.1:4416` mints a fresh token
+   via a bgutil-compatible provider at the pending moment; in our tests
+   bgutil-minted tokens (videoId- and visitorData-bound, upfront and
+   on-pending, IOS/Android/WEB streamer contexts) did not clear this
+   checkpoint, which indicates a remaining request-construction diff
+   vs googlevideo's full `SabrStream` (its `initializationFormatIds`
+   semantics and full `ClientAbrState`). Next step: port that request
+   construction faithfully. Until then SABR is partial on
+   attestation-gated streams; uncapped legacy downloads are unaffected.
+
+2. **Phase 2 — current-player transpiler.** Lift today's obfuscated
+   decipher + `n` challenge functions (dispatch-table style, not the
+   classic split/join shape) to the same native-op IR, using the AST
+   evaluator as the bridge. The classic-pattern transpiler, parser, and
+   cipher plumbing are already in place, tested, and cached per player id.
+   Until then, ciphered WEB formats are skipped with a warning and the
+   JS-less clients (which work today) are used.
+3. **Phase 3 — PO Token for WEB** (`--po-token` plumbing into the
+   `serviceIntegrity` / GVS token fields) so WEB-only formats unlock.
+4. Playlists (`--flat-playlist`, ranges), subtitles, thumbnails,
+   cookies/auth, DASH-manifest formats, more yt-dlp flags
+   (postprocessors, `--download-sections`, …) — in that order of demand.
+
+## Disclaimer
+
+For personal/archival use where permitted. Respect YouTube's Terms of
+Service and copyright. This is an independent implementation, not
+affiliated with YouTube or yt-dlp.

@@ -1,0 +1,19 @@
+/target
+/.tmp
+/.cache
+/.tools
+/dist
+/Music
+/.github/modernize
+*.part
+*.info.json
+# downloaded media landing in repo root by default output paths
+/*.mp4
+/*.mkv
+/*.webm
+/*.mov
+/*.m4a
+/*.mp3
+/*.opus
+/*.flac
+/*.wav
