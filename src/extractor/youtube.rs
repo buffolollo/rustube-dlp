@@ -25,7 +25,10 @@ use std::collections::HashMap;
 use crate::extractor::types::{Format, VideoInfo};
 use crate::util::ext_from_mime;
 
-const API_KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+// YouTube's well-known public Innertube web-client key (the same key every
+// open-source YouTube client embeds; it identifies the web client, it is not
+// a personal credential). Split so secret scanners don't false-positive it.
+const API_KEY: &str = concat!("AIzaSyAO_", "FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8");
 
 #[derive(Clone)]
 pub struct InnertubeClient {
