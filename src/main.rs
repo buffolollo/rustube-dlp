@@ -25,7 +25,7 @@ async fn main() -> Result<()> {
 
 fn build_http(cli: &cli::Cli) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
+        .user_agent(util::HTTP_USER_AGENT)
         .cookie_store(true)
         .redirect(reqwest::redirect::Policy::limited(10))
         // NOTE: no total .timeout() — that would kill long downloads.
@@ -129,7 +129,28 @@ async fn run(cli: cli::Cli) -> Result<()> {
             continue;
         }
         if cli.dump_json || cli.dump_single_json {
-            println!("{}", serde_json::to_string_pretty(&info)?);
+            // yt-dlp-compatible dump: compact one-line documents; -j and
+            // -J each print their own document variant (both => two lines).
+            let spec = if cli.extract_audio {
+                cli.format.clone().unwrap_or_else(|| "bestaudio/best".into())
+            } else {
+                cli.format.clone().unwrap_or_else(|| "bestvideo+bestaudio/best".into())
+            };
+            let requested = match select(&info.formats, &spec) {
+                Ok(Selected::Single(f)) => vec![f.clone()],
+                Ok(Selected::Merge(v, a)) => vec![v.clone(), a.clone()],
+                Err(_) => match select(&info.formats, "best") {
+                    Ok(Selected::Single(f)) => vec![f.clone()],
+                    Ok(Selected::Merge(v, a)) => vec![v.clone(), a.clone()],
+                    Err(_) => Vec::new(),
+                },
+            };
+            if cli.dump_json {
+                println!("{}", serde_json::to_string(&extractor::yt_compat::video_json(&info, false, url, &requested))?);
+            }
+            if cli.dump_single_json {
+                println!("{}", serde_json::to_string(&extractor::yt_compat::video_json(&info, true, url, &requested))?);
+            }
             continue;
         }
 
@@ -444,29 +465,38 @@ async fn write_info_json(info: &VideoInfo, dest: &std::path::Path) -> Result<()>
 }
 
 /// Listing-mode output for a search input, served from flat entries.
-/// Precedence: -J single JSON > -j per-entry JSON > --get-title/id/duration
-/// > --flat-playlist / -s tab-separated lines (id, title, uploader, duration).
+/// Dump modes are yt-dlp-compatible compact JSON: `-j` prints one
+/// compact line per entry, `-J` one compact playlist document (both
+/// flags print both, entries first). Then --get-title/id/duration,
+/// then --flat-playlist / -s tab-separated lines (id, title, uploader, duration).
 fn print_search_listing(
     cli: &cli::Cli,
     req: &extractor::search::SearchRequest,
     entries: &[extractor::search::SearchEntry],
 ) -> Result<()> {
+    if cli.dump_json {
+        for e in entries {
+            println!("{}", serde_json::to_string(e)?);
+        }
+    }
     if cli.dump_single_json {
+        let extractor_key = match req.kind {
+            extractor::search::SearchKind::Youtube => "YoutubeSearch",
+            extractor::search::SearchKind::Music => "YoutubeMusicSearch",
+        };
         let playlist = serde_json::json!({
             "_type": "playlist",
             "id": format!("{}:{}", req.kind.id_prefix(), req.query),
             "title": req.query,
             "extractor": req.kind.extractor(),
+            "extractor_key": extractor_key,
             "webpage_url": req.kind.results_url(&req.query),
+            "epoch": extractor::yt_compat::now_secs(),
             "entries": entries,
         });
-        println!("{}", serde_json::to_string_pretty(&playlist)?);
-        return Ok(());
+        println!("{}", serde_json::to_string(&playlist)?);
     }
-    if cli.dump_json {
-        for e in entries {
-            println!("{}", serde_json::to_string_pretty(e)?);
-        }
+    if cli.dump_json || cli.dump_single_json {
         return Ok(());
     }
     if cli.get_title || cli.get_id || cli.get_duration {

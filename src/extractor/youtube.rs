@@ -386,6 +386,13 @@ fn parse_codecs(mime: &str) -> (String, String) {
     (v, a)
 }
 
+fn str_array(v: &Value, key: &str) -> Vec<String> {
+    v.get(key)
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| s.to_string()).collect())
+        .unwrap_or_default()
+}
+
 fn i64url(v: &Value, keys: &[&str]) -> Option<i64> {
     for k in keys { if let Some(x) = v.get(*k).and_then(|x| x.as_i64()) { return Some(x); } }
     None
@@ -505,6 +512,9 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
             channel_id: vd.get("channelId").and_then(|x| x.as_str()).map(|s| s.to_string()),
             duration: vd.get("lengthSeconds").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
             view_count: vd.get("viewCount").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+            like_count: vd.get("likeCount").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+            categories: str_array(&vd, "categories"),
+            tags: str_array(&vd, "tags"),
             thumbnail: thumbnails.first().and_then(|t| t.get("url")).and_then(|x| x.as_str()).map(|s| s.to_string()),
             thumbnails,
             description: vd.get("shortDescription").and_then(|x| x.as_str()).map(|s| s.to_string()),
@@ -581,6 +591,9 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
                     channel_id: vd.get("channelId").and_then(|x| x.as_str()).map(|s| s.to_string()),
                     duration: vd.get("lengthSeconds").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
                     view_count: vd.get("viewCount").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+                    like_count: vd.get("likeCount").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+                    categories: str_array(&vd, "categories"),
+                    tags: str_array(&vd, "tags"),
                     webpage_url: Some(format!("https://www.youtube.com/watch?v={}", video_id)),
                     extractor: "youtube".into(),
                     upload_date: vd.get("publishDate").and_then(|x| x.as_str()).map(|s| s.chars().filter(|c| *c != '-').collect()),

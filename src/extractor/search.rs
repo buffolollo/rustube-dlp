@@ -127,9 +127,29 @@ pub struct SearchEntry {
     pub url: String,
     pub webpage_url: String,
     pub extractor: String,
+    /// yt-dlp flat-entry key (`ie_key: "Youtube"`), for schema compat.
+    pub ie_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader_url: Option<String>,
     #[serde(skip)]
     #[allow(dead_code)] // informational; kind is in `extractor`/`url` too
     pub is_music: bool,
+}
+
+impl SearchEntry {
+    /// Fill channel/uploader URLs from channel_id (yt-dlp flat shape).
+    fn refresh_channel_urls(&mut self) {
+        if let Some(id) = self.channel_id.clone() {
+            let u = format!("https://www.youtube.com/channel/{}", id);
+            self.channel_url = Some(u.clone());
+            if self.uploader_id.is_none() {
+                self.uploader_id = Some(id);
+            }
+            self.uploader_url = Some(u);
+        }
+    }
 }
 
 impl SearchEntry {
@@ -150,6 +170,9 @@ impl SearchEntry {
             url: url.clone(),
             webpage_url: url,
             extractor: kind.extractor().into(),
+            ie_key: "Youtube".into(),
+            channel_url: None,
+            uploader_url: None,
             is_music: matches!(kind, SearchKind::Music),
         }
     }
@@ -684,6 +707,30 @@ fn browse_id(v: Option<&Value>) -> Option<String> {
     None
 }
 
+/// First `browseEndpoint.browseId` anywhere in a subtree (Music artist
+/// runs carry it in their navigationEndpoint).
+fn find_browse_id_anywhere(v: &Value) -> Option<String> {
+    match v {
+        Value::Object(map) => {
+            if let Some(id) = map
+                .get("browseEndpoint")
+                .and_then(|b| b.get("browseId"))
+                .and_then(|x| x.as_str())
+            {
+                return Some(id.to_string());
+            }
+            for value in map.values() {
+                if let Some(id) = find_browse_id_anywhere(value) {
+                    return Some(id);
+                }
+            }
+            None
+        }
+        Value::Array(items) => items.iter().find_map(find_browse_id_anywhere),
+        _ => None,
+    }
+}
+
 fn collect_thumbnails(v: &Value) -> Vec<Value> {
     // First non-empty `thumbnails` array anywhere in the subtree.
     match v {
@@ -979,6 +1026,7 @@ fn parse_video_renderer(r: &Value, kind: SearchKind) -> Option<SearchEntry> {
         e.channel_id = Some(cid.clone());
         e.uploader_id = Some(cid);
     }
+    e.refresh_channel_urls();
     e.duration = r
         .get("lengthText")
         .and_then(|x| x.get("simpleText"))
@@ -1011,6 +1059,12 @@ fn parse_music_list_item(r: &Value, kind: SearchKind) -> Option<SearchEntry> {
     let (uploader, duration, views) = music_columns_meta(&segments);
     e.uploader = uploader.clone();
     e.channel = uploader;
+    e.channel_id = r
+        .get("flexColumns")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.get(1))
+        .and_then(find_browse_id_anywhere);
+    e.refresh_channel_urls();
     e.duration = duration.or_else(|| {
         // Duration sometimes lives in fixedColumns instead of a flex column.
         r.get("fixedColumns")
@@ -1041,6 +1095,8 @@ fn parse_music_two_row(r: &Value, kind: SearchKind) -> Option<SearchEntry> {
     let (uploader, duration, views) = music_columns_meta(&segments);
     e.uploader = uploader.clone();
     e.channel = uploader;
+    e.channel_id = r.get("subtitle").and_then(find_browse_id_anywhere);
+    e.refresh_channel_urls();
     e.duration = duration;
     e.view_count = views;
     apply_thumbnails(&mut e, r);
@@ -1064,6 +1120,8 @@ fn parse_music_card_shelf(r: &Value, kind: SearchKind) -> Option<SearchEntry> {
     let (uploader, duration, views) = music_columns_meta(&segments);
     e.uploader = uploader.clone();
     e.channel = uploader;
+    e.channel_id = r.get("subtitle").and_then(find_browse_id_anywhere);
+    e.refresh_channel_urls();
     e.duration = duration;
     e.view_count = views;
     apply_thumbnails(&mut e, r);

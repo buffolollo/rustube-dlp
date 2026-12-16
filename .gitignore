@@ -6,6 +6,7 @@
 /Music
 /.github/modernize
 /youtube-rate-limits-report.md
+/PROMPT.md
 *.part
 *.info.json
 # downloaded media landing in repo root by default output paths

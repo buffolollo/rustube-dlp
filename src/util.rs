@@ -1,3 +1,7 @@
+/// User-Agent used by the shared downloader client (see `main::build_http`);
+/// also advertised in yt-dlp-compatible `http_headers` (see yt_compat).
+pub const HTTP_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
 pub fn sanitize_filename(s: &str, restrict: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
