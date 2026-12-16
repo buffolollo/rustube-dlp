@@ -72,6 +72,8 @@ EXPECT=any    check canonical-redirect "Premium afterparty" "https://www.youtube
 EXPECT=direct check music-host "R U Mine? (Music)" "https://music.youtube.com/watch?v=giLpYG11qxQ" -f 251
 EXPECT=direct check youtu-be-form "Flipper One (youtu.be)" "https://youtu.be/A51Dd0Crfzs?is=0FoLR46TqxHelaaa" -f 251
 EXPECT=direct check shorts-form "Hot N Cold (shorts form)" "https://www.youtube.com/shorts/ycQgsMqnmhs" -f 140
+EXPECT=any    check search-youtube "ytsearch Hot N Cold" "ytsearch:Hot N Cold Katy Perry" -f 140
+EXPECT=any    check search-music "ytmsearch Shape of You" "ytmsearch:Shape of You Ed Sheeran" -f 140
 
 # End-to-end download check (primary path): 140 audio must download playable.
 DL_NAME="download-e2e"; DL_CLASS="download"

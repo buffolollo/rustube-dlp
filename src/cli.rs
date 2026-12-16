@@ -6,7 +6,21 @@ use clap::Parser;
 #[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music only)", long_about = None)]
 pub struct Cli {
     /// URL or video ID(s) to download. YouTube / youtu.be / music.youtube.com / shorts.
+    /// Search inputs also accepted: ytsearch:<q>, ytsearch<N>:<q>, ytsearchall:<q>,
+    /// ytmsearch:<q> (YouTube Music), ytmsearch<N>:<q>, ytmsearchall:<q>,
+    /// youtube.com/results?search_query=<q>, music.youtube.com/search?q=<q>,
+    /// or bare words (see --default-search; unquoted words are joined into one query).
     pub urls: Vec<String>,
+
+    /// Prefix for bare (non-URL) inputs: auto (guess YouTube search), auto_warning,
+    /// error, ytsearch, ytsearchall, ytmsearch, ytmsearchall. Default: auto.
+    #[arg(long = "default-search", value_name = "PREFIX", default_value = "auto")]
+    pub default_search: String,
+
+    /// For search inputs: list flat entries (no per-video extraction/download).
+    /// Accepted (no-op) for plain video URLs, like --no-playlist in v1.
+    #[arg(long = "flat-playlist")]
+    pub flat_playlist: bool,
 
     /// Video format code(s) to download, e.g. bestvideo+bestaudio, 18, best[height<=720]
     #[arg(short = 'f', long = "format", value_name = "FORMAT")]

@@ -52,10 +52,48 @@ async fn run(cli: cli::Cli) -> Result<()> {
         for line in text.lines() { let l = line.trim(); if !l.is_empty() && !l.starts_with('#') { urls.push(l.to_string()); } }
     }
     if urls.is_empty() {
-        anyhow::bail!("no URL given. Usage: rustube-dlp [OPTIONS] URL...  (try --help)");
+        anyhow::bail!("no URL or search query given. Usage: rustube-dlp [OPTIONS] URL... | ytsearch:<query> | ytmsearch:<query>  (try --help)");
     }
 
     let http = build_http(&cli)?;
+
+    // ---- search inputs: classify, list, or expand to watch URLs ----
+    // Listing modes (-j/-J/--flat-playlist/-s/--get-*) are served from the
+    // flat search entries with no per-video extraction; download modes
+    // (default, -g, -F, -x, ...) expand entries to watch URLs below.
+    let classified = extractor::search::classify_inputs(&urls, &cli.default_search)?;
+    if cli.default_search.trim().eq_ignore_ascii_case("auto_warning") && !cli.no_warnings {
+        if let Some(q) = &classified.guessed_query {
+            eprintln!(
+                "WARNING: '{}' is not a URL; assuming it is a search query (--default-search auto_warning). Prefix with ytsearch:/ytmsearch: to be explicit.",
+                q
+            );
+        }
+    }
+    let listing_mode = cli.dump_json || cli.dump_single_json || cli.flat_playlist
+        || cli.simulate || cli.get_title || cli.get_id || cli.get_duration;
+    let mut expanded_urls: Vec<String> = Vec::new();
+    for item in classified.items {
+        match item {
+            extractor::search::InputItem::Video(u) => expanded_urls.push(u),
+            extractor::search::InputItem::Search(req) => {
+                let want = req.resolve(listing_mode);
+                let entries = extractor::search::search(
+                    &http, req.kind, &req.query, want, cli.verbose && !cli.quiet,
+                )
+                .await
+                .with_context(|| format!("searching {} {:?}", req.kind.extractor(), req.query))?;
+                if listing_mode {
+                    print_search_listing(&cli, &req, &entries)?;
+                } else {
+                    for e in &entries {
+                        expanded_urls.push(e.url.clone());
+                    }
+                }
+            }
+        }
+    }
+    let urls = expanded_urls;
     let client_names: Vec<String> = cli.youtube_client.as_deref()
         .map(|s| s.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect())
         .unwrap_or_else(|| vec!["visionos".into(), "tv_samsung".into(), "ios_producer".into(), "web_embedded".into(), "android".into(), "android_vr".into(), "ios".into(), "web".into()]);
@@ -402,6 +440,56 @@ fn strip_ext(name: &str) -> String {
 async fn write_info_json(info: &VideoInfo, dest: &std::path::Path) -> Result<()> {
     let p = PathBuf::from(format!("{}.info.json", strip_ext(&dest.to_string_lossy())));
     tokio::fs::write(p, serde_json::to_string_pretty(info)?).await?;
+    Ok(())
+}
+
+/// Listing-mode output for a search input, served from flat entries.
+/// Precedence: -J single JSON > -j per-entry JSON > --get-title/id/duration
+/// > --flat-playlist / -s tab-separated lines (id, title, uploader, duration).
+fn print_search_listing(
+    cli: &cli::Cli,
+    req: &extractor::search::SearchRequest,
+    entries: &[extractor::search::SearchEntry],
+) -> Result<()> {
+    if cli.dump_single_json {
+        let playlist = serde_json::json!({
+            "_type": "playlist",
+            "id": format!("{}:{}", req.kind.id_prefix(), req.query),
+            "title": req.query,
+            "extractor": req.kind.extractor(),
+            "webpage_url": req.kind.results_url(&req.query),
+            "entries": entries,
+        });
+        println!("{}", serde_json::to_string_pretty(&playlist)?);
+        return Ok(());
+    }
+    if cli.dump_json {
+        for e in entries {
+            println!("{}", serde_json::to_string_pretty(e)?);
+        }
+        return Ok(());
+    }
+    if cli.get_title || cli.get_id || cli.get_duration {
+        for e in entries {
+            if cli.get_title { println!("{}", e.title); }
+            if cli.get_id { println!("{}", e.id); }
+            if cli.get_duration { println!("{}", e.duration.unwrap_or(0)); }
+        }
+        return Ok(());
+    }
+    // --flat-playlist / --simulate: one TSV line per entry on stdout.
+    if !cli.quiet {
+        eprintln!("[{}] {:?}: {} result(s)", req.kind.extractor(), req.query, entries.len());
+    }
+    for e in entries {
+        println!(
+            "{}\t{}\t{}\t{}",
+            e.id,
+            e.title,
+            e.uploader.as_deref().unwrap_or(""),
+            e.duration.map(|d| d.to_string()).unwrap_or_default()
+        );
+    }
     Ok(())
 }
 

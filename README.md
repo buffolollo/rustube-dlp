@@ -16,6 +16,7 @@ audio extraction/transcoding.
 | Download + merge `bestvideo+bestaudio` via ffmpeg | ✅ live-verified |
 | Audio extraction `-x` (mp3/m4a/opus/flac/wav/best) | ✅ live-verified (Music URL) |
 | YouTube Music URLs | ✅ same extractor |
+| Search (`ytsearch:` / `ytmsearch:` + results/search URLs) | ✅ InnerTube search, paginated; `-j`/`-J`/`--flat-playlist`/list modes from flat entries |
 | Parallel ranged downloader (`-N`, default 8) | ✅ with per-chunk retry/resume |
 | Format selector (`/`, `+`, `[height<=720]` …) | ✅ subset, unit-tested |
 | Output templates (`%(title)s [%(id)s].%(ext)s`) | ✅ subset |
@@ -119,6 +120,40 @@ rustube-dlp --youtube-client android,ios "URL"
 Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
 `youtu.be/`, `/shorts/`, `/embed/`, `/live/`, bare 11-char video ID.
 
+### Search
+
+```sh
+# list results only (flat entries: id, title, uploader, duration-seconds)
+rustube-dlp --flat-playlist "ytsearch5:Shape of You Ed Sheeran"
+rustube-dlp --flat-playlist "ytmsearch5:Shape of You Ed Sheeran"
+
+# download the top hit(s) — plain prefix = 1, N = N, all = paginate (cap 1000)
+rustube-dlp "ytsearch:Shape of You Ed Sheeran"
+rustube-dlp -x --audio-format mp3 "ytmsearch:Shape of You Ed Sheeran"
+rustube-dlp -g -f 140 "ytsearch2:Shape of You Ed Sheeran"
+
+# results / search-page URLs, and bare words (quoting optional: words join)
+rustube-dlp --flat-playlist "https://www.youtube.com/results?search_query=lofi+beats"
+rustube-dlp --flat-playlist "https://music.youtube.com/search?q=lofi+beats"
+rustube-dlp --default-search ytmsearch --flat-playlist hot n cold katy perry
+rustube-dlp lofi beats            # --default-search auto (YouTube search)
+
+# machine-readable: -j one flat JSON per entry, -J one playlist JSON
+rustube-dlp -J "ytmsearch3:Shape of You Ed Sheeran"
+```
+
+Search uses the InnerTube `youtubei/v1/search` endpoint (WEB client for
+YouTube, WEB_REMIX Songs-filtered for `ytmsearch:` with an unfiltered
+Music fallback; ANDROID fallback for YouTube), follows continuation
+tokens across pages (safety cap: 1000 entries / 60 pages for `…all:`),
+and parser-collects only playable video entries (playlists/channels/
+artists in Music results are skipped). A plain `ytsearch:` downloads
+1 result, but listing modes (`-j`, `-J`, `--flat-playlist`, `-s`,
+`--get-title/id/duration`) fetch one page (20) so the listing is useful;
+an explicit count (`ytsearch5:`, `ytsearchall:`) is honoured everywhere.
+`-s` on a search lists the flat entries instead of downloading (for
+plain video URLs `-s` still simulates the download).
+
 ### yt-dlp option subset (v1)
 
 `-f/--format`, `-F/--list-formats`, `-g/--get-url`, `-j/--dump-json`, `--write-info-json`,
@@ -126,7 +161,9 @@ Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
 `-o/--output`, `-P/--paths`, `--restrict-filenames`, `-t/--no-playlist`
 (accepted; playlists not expanded yet), `-c/--continue`,
 `-N/--concurrent-fragments`, `--ffmpeg-location`, `-a/--batch-file`,
-`--get-title/--get-id/--get-duration`, `--youtube-client`, `--po-token`
+`--get-title/--get-id/--get-duration`, `--youtube-client`, `--po-token`,
+`--default-search`, `--flat-playlist` (search inputs; accepted no-op for
+plain video URLs), search prefixes `ytsearch[N|all]:`, `ytmsearch[N|all]:`
 (SABR attestation), `--pot-provider-url` (bgutil-compatible POT provider;
 fresh token minted when SABR attestation becomes pending), `--proxy`,
 `--cookies` (accepted, not yet applied), `--verbose`, `-q/--quiet`,
@@ -150,6 +187,9 @@ src/
                            metadata + format parsing, canonical redirects
     hls.rs                 HLS master-playlist parsing, format synthesis,
                            segment downloading (m3u8_native fallback)
+    search.rs              InnerTube search (WEB / WEB_REMIX + Songs
+                           filter), continuation pagination, flat-entry
+                           parsing, ytsearch/ytmsearch/results-URL inputs
     format_selector.rs     best/bestaudio/bestvideo, +, /, [filters]
     types.rs               VideoInfo / Format (yt-dlp info-dict shaped JSON)
   player/                  ── pure-Rust player-JS handling (no JS engine) ──
@@ -211,8 +251,8 @@ Player cache: `./.cache/rustube-dlp/player/<player-id>/base.js`
 ## Tests
 
 ```sh
-cargo test                    # unit: URL parsing, templates, format selection, transpiler
-cargo test -- --ignored       # live extraction test (needs network)
+cargo test                    # unit: URL/search parsing, templates, format selection, transpiler
+cargo test -- --ignored       # live extraction + search tests (needs network)
 ```
 
 Verified end-to-end on famous music videos — Katy Perry "Hot N Cold"

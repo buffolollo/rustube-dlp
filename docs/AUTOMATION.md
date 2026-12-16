@@ -41,6 +41,8 @@ Covers every extraction path with a tiny, rate-limit-friendly set:
 | `music-host` | `music.youtube.com/watch?v=giLpYG11qxQ` `-g -f 251` → 206 |
 | `youtu-be-form` | `youtu.be/A51Dd0Crfzs?is=…` `-g -f 251` → 206 |
 | `shorts-form` | `/shorts/ycQgsMqnmhs` `-g -f 140` → 206 |
+| `search-youtube` | `ytsearch:Hot N Cold Katy Perry` `-g -f 140` → direct 206 or HLS (top hit playable) |
+| `search-music` | `ytmsearch:Shape of You Ed Sheeran` `-g -f 140` → direct 206 or HLS (top song playable) |
 | `download` | Hot N Cold `-x -f 140` downloads end-to-end, ffprobe-valid |
 | `tls-impersonation` | `Kiq9HDUkNxg` — **known-broken, warn-only** (LOGIN_REQUIRED for non-impersonated TLS; yt-dlp passes via curl_cffi) |
 
@@ -90,7 +92,7 @@ YTDLP_BIN=./target/release/rustube-dlp ./scripts/canary.sh
 - Never publish a release from a red canary.
 - Known-broken checks stay warn-only until the underlying class is fixed
   properly (e.g. TLS impersonation), not by deleting the check.
-- Canary stays small (8 required checks) — do not turn it into a scraping loop;
+- Canary stays small (10 required checks) — do not turn it into a scraping loop;
   YouTube bot-detection worsens with request volume.
 
 ## Files

@@ -1,5 +1,6 @@
 pub mod format_selector;
 pub mod hls;
+pub mod search;
 pub mod types;
 pub mod youtube;
 

@@ -28,7 +28,7 @@ use crate::util::ext_from_mime;
 // YouTube's well-known public Innertube web-client key (the same key every
 // open-source YouTube client embeds; it identifies the web client, it is not
 // a personal credential). Split so secret scanners don't false-positive it.
-const API_KEY: &str = concat!("AIzaSyAO_", "FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8");
+pub(crate) const API_KEY: &str = concat!("AIzaSyAO_", "FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8");
 
 #[derive(Clone)]
 pub struct InnertubeClient {
@@ -85,6 +85,13 @@ pub static ALL_CLIENTS: &[InnertubeClient] = &[
         name: "web", client_name: "WEB", client_version: "2.20260101.00.00",
         user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", client_id: 1,
         extra_ctx: || json!({}),
+    },
+    InnertubeClient {
+        // YouTube Music web client — used for ytmsearch (see extractor::search);
+        // also selectable via --youtube-client for player requests.
+        name: "web_remix", client_name: "WEB_REMIX", client_version: "1.20260212.01.00",
+        user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", client_id: 67,
+        extra_ctx: || json!({"utcOffsetMinutes": 0}),
     },
     InnertubeClient {
         name: "tvhtml5", client_name: "TVHTML5", client_version: "7.20260101.00.00",
