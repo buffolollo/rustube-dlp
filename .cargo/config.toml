@@ -4,6 +4,9 @@
 [target.aarch64-linux-android]
 linker = "aarch64-linux-android21-clang"
 
+[target.x86_64-linux-android]
+linker = "x86_64-linux-android21-clang"
+
 # Windows (GNU) cross-linker: expects llvm-mingw bin dir on PATH
 # (scripts/build-windows.sh sets it, plus crt-static, automatically).
 [target.x86_64-pc-windows-gnu]

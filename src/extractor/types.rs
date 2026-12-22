@@ -120,7 +120,7 @@ pub struct VideoInfo {
 
 impl VideoInfo {
     pub fn best_combined_ext(&self) -> String {
-        if let Some(f) = self.formats.iter().filter(|f| f.is_combined()).max_by(|a, b| a.score_video().partial_cmp(&b.score_video()).unwrap()) {
+        if let Some(f) = self.formats.iter().filter(|f| f.is_combined()).max_by(|a, b| a.score_video().partial_cmp(&b.score_video()).unwrap_or(std::cmp::Ordering::Equal)) {
             f.ext.clone()
         } else { "mp4".into() }
     }

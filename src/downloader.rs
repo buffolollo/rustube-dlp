@@ -12,10 +12,13 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::AsyncWriteExt;
 
+use crate::output::OutputSink;
+
 pub struct DownloadOpts {
     pub concurrency: usize,
     pub quiet: bool,
     pub cont: bool,
+    pub out: Arc<OutputSink>,
 }
 
 pub async fn download(http: &Client, url: &str, dest: &Path, total_hint: Option<u64>, opts: &DownloadOpts) -> Result<u64> {
@@ -35,7 +38,7 @@ pub async fn download(http: &Client, url: &str, dest: &Path, total_hint: Option<
                 return download_single(http, url, &part, dest, have, total, opts).await;
             } else if have == total {
                 tokio::fs::rename(&part, dest).await.context("finalizing resumed download")?;
-                if !opts.quiet { eprintln!("[download] {} already downloaded", dest.display()); }
+                if !opts.quiet { opts.out.stderr_ln(&format!("[download] {} already downloaded", dest.display())); }
                 return Ok(total);
             }
         }
@@ -94,8 +97,8 @@ pub async fn download(http: &Client, url: &str, dest: &Path, total_hint: Option<
                     let cur = downloaded.load(Ordering::Relaxed);
                     let pct = if total > 0 { cur as f64 * 100.0 / total as f64 } else { 0.0 };
                     let el = started.elapsed().as_secs_f64().max(0.001);
-                    eprint!("\r[download] {:5.1}% of {} at {:.2} MiB/s ({} chunks in flight)   ",
-                        pct, crate::util::human_bytes(total), (cur as f64 / 1048576.0) / el, concurrency);
+                    opts.out.stderr(&format!("\r[download] {:5.1}% of {} at {:.2} MiB/s ({} chunks in flight)   ",
+                        pct, crate::util::human_bytes(total), (cur as f64 / 1048576.0) / el, concurrency));
                 }
             }
             Ok(Err(e)) => { err = Some(e); }
@@ -105,7 +108,7 @@ pub async fn download(http: &Client, url: &str, dest: &Path, total_hint: Option<
     }
     progress_task.abort();
     if let Some(e) = err { anyhow::bail!("parallel download failed: {} (partial file kept at {})", e, part.display()); }
-    if !opts.quiet { eprintln!(); }
+    if !opts.quiet { opts.out.stderr_ln(""); }
     tokio::fs::rename(&part, dest).await.context("finalizing parallel download")?;
     Ok(total)
 }
@@ -188,12 +191,12 @@ async fn download_single(http: &Client, url: &str, part: &Path, dest: &Path, res
         done += chunk.len() as u64;
         if !opts.quiet {
             let pct = if total > 0 { done as f64 * 100.0 / total as f64 } else { 0.0 };
-            eprint!("\r[download] {:5.1}% of {} at {:.2} MiB/s   ", pct, crate::util::human_bytes(total),
-                (done as f64 / 1048576.0) / started.elapsed().as_secs_f64().max(0.001));
+            opts.out.stderr(&format!("\r[download] {:5.1}% of {} at {:.2} MiB/s   ", pct, crate::util::human_bytes(total),
+                (done as f64 / 1048576.0) / started.elapsed().as_secs_f64().max(0.001)));
         }
     }
     f.flush().await.ok();
-    if !opts.quiet { eprintln!(); }
+    if !opts.quiet { opts.out.stderr_ln(""); }
     tokio::fs::rename(part, dest).await.context("finalizing download")?;
     Ok(done)
 }

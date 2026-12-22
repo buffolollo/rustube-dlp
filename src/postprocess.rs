@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use crate::output::OutputSink;
+
 pub fn ffmpeg_bin(location: Option<&str>) -> String {
     if let Some(loc) = location {
         let p = Path::new(loc);
@@ -16,18 +18,46 @@ pub fn ffmpeg_bin(location: Option<&str>) -> String {
     "ffmpeg".to_string()
 }
 
-async fn run_ffmpeg(bin: &str, args: &[String]) -> Result<()> {
-    let status = tokio::process::Command::new(bin)
+async fn run_ffmpeg(bin: &str, args: &[String], out: &OutputSink) -> Result<()> {
+    if out.is_stdio() {
+        let status = tokio::process::Command::new(bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .status()
+            .await
+            .with_context(|| format!("failed to run '{}' — is ffmpeg installed? (yt-dlp also needs it for merging). Pass --ffmpeg-location.", bin))?;
+        if !status.success() {
+            anyhow::bail!("ffmpeg exited with {}", status);
+        }
+        return Ok(());
+    }
+    let output = tokio::process::Command::new(bin)
         .args(args)
         .stdin(Stdio::null())
-        .status().await
+        .output()
+        .await
         .with_context(|| format!("failed to run '{}' — is ffmpeg installed? (yt-dlp also needs it for merging). Pass --ffmpeg-location.", bin))?;
-    if !status.success() { anyhow::bail!("ffmpeg exited with {}", status); }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stdout.is_empty() {
+        out.stdout(&stdout);
+    }
+    if !stderr.is_empty() {
+        out.stderr(&stderr);
+    }
+    if !output.status.success() {
+        let tail = stderr.trim();
+        if tail.is_empty() {
+            anyhow::bail!("ffmpeg exited with {}", output.status);
+        } else {
+            anyhow::bail!("ffmpeg exited with {}: {}", output.status, tail);
+        }
+    }
     Ok(())
 }
 
 /// Merge video+audio with stream copy into `dest`. On success removes inputs.
-pub async fn merge(bin: &str, video: &Path, audio: &Path, dest: &Path) -> Result<()> {
+pub async fn merge(bin: &str, video: &Path, audio: &Path, dest: &Path, out: &OutputSink) -> Result<()> {
     let args: Vec<String> = vec![
         "-y".into(), "-i".into(), video.to_string_lossy().into(),
         "-i".into(), audio.to_string_lossy().into(),
@@ -36,7 +66,7 @@ pub async fn merge(bin: &str, video: &Path, audio: &Path, dest: &Path) -> Result
         "-movflags".into(), "+faststart".into(),
         dest.to_string_lossy().into(),
     ];
-    match run_ffmpeg(bin, &args).await {
+    match run_ffmpeg(bin, &args, out).await {
         Ok(()) => {
             let _ = tokio::fs::remove_file(video).await;
             let _ = tokio::fs::remove_file(audio).await;
@@ -50,7 +80,7 @@ pub async fn merge(bin: &str, video: &Path, audio: &Path, dest: &Path) -> Result
 }
 
 /// Extract/convert audio. `target`: best|mp3|m4a|opus|flac|wav
-pub async fn extract_audio(bin: &str, input: &Path, dest: &Path, target: &str, quality: u8) -> Result<()> {
+pub async fn extract_audio(bin: &str, input: &Path, dest: &Path, target: &str, quality: u8, out: &OutputSink) -> Result<()> {
     let q = quality.min(10);
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.to_string_lossy().into(), "-vn".into()];
     match target {
@@ -63,7 +93,7 @@ pub async fn extract_audio(bin: &str, input: &Path, dest: &Path, target: &str, q
         other => anyhow::bail!("unsupported --audio-format '{}'", other),
     }
     args.push(dest.to_string_lossy().into());
-    run_ffmpeg(bin, &args).await?;
+    run_ffmpeg(bin, &args, out).await?;
     if input != dest { let _ = tokio::fs::remove_file(input).await; }
     Ok(())
 }

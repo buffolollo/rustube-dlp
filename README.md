@@ -27,8 +27,9 @@ audio extraction/transcoding.
 | `-g` stream URL | ✅ direct googlevideo URL (VisionOS, uncapped); SABR URL only if legacy is capped |
 | HLS fallback (`m3u8_native` synthesis + segment download) | ✅ for SABR-only/capped videos |
 | Premium-afterparty canonical redirects | ✅ followed generically |
-| Android build (`aarch64-linux-android`) | ✅ `scripts/build-android.sh` → `dist/rustube-dlp-android-arm64` |
-| Windows build (`x86_64-pc-windows-gnu`) | ✅ `scripts/build-windows.sh` → `dist/rustube-dlp-windows-x64.exe` |
+| Android build (`aarch64-linux-android`, `x86_64-linux-android`) | ✅ `scripts/build-android.sh` → `dist/android/<ABI>/librustube_dlp.so` + `dist/rustube-dlp-android-arm64` |
+| Windows build (`x86_64-pc-windows-gnu`) | ✅ `scripts/build-windows.sh` → `dist/rustube_dlp.dll` + `dist/rustube-dlp-windows-x64.exe` |
+| Linux JNI shared library (`x86_64-unknown-linux-gnu`) | ✅ `scripts/build-linux.sh` → `dist/librustube_dlp.so` + `dist/rustube-dlp-linux-x64` |
 | Playlists, subtitles, thumbnails, cookies | 🚧 roadmap (flags accepted where harmless) |
 
 ### Why it works today without running any JS
@@ -61,26 +62,76 @@ token). WEB is therefore last-resort, behind the transpiler (below).
 ## Build & use
 
 ```sh
-cargo build --release
+./scripts/build-linux.sh          # -> dist/librustube_dlp.so + dist/rustube-dlp-linux-x64
 ./target/release/rustube-dlp --help
 ```
 
-### Android (aarch64-linux-android)
+### Shared library (JNI) — Java / Android
+
+`rustube-dlp` also compiles as a **thread-safe shared library** (`cdylib`) that
+stays resident in RAM (shared Tokio runtime, pooled HTTP/TLS connections, and
+in-memory TV/player caches) so Java and Android apps do not have to spawn a new
+process per invocation. You pass the exact same CLI arguments as `rustube-dlp`.
+
+| Platform | Artifact |
+|---|---|
+| Linux x86_64 | `dist/librustube_dlp.so` |
+| Windows x86_64 | `dist/rustube_dlp.dll` |
+| Android `arm64-v8a` | `dist/android/arm64-v8a/librustube_dlp.so` |
+| Android `x86_64` | `dist/android/x86_64/librustube_dlp.so` |
+
+Java wrapper classes live under `java/com/rustubedlp/` (Java 8+ / Android API 21+ compatible):
+
+```java
+import com.rustubedlp.ExecutionResult;
+import com.rustubedlp.OutputListener;
+import com.rustubedlp.RustubeDlp;
+
+// Optional: load from an explicit path (otherwise System.loadLibrary("rustube_dlp") is used)
+RustubeDlp.load("/path/to/librustube_dlp.so"); // or rustube_dlp.dll
+
+// Buffered execution — thread-safe, stdout/stderr strictly isolated per call
+ExecutionResult res = RustubeDlp.run("-j", "https://www.youtube.com/watch?v=xxxxxxxxxxx");
+if (res.isSuccess()) {
+    System.out.println(res.stdout);
+} else {
+    System.err.println(res.stderr);
+}
+
+// Streaming execution — callbacks run on the calling thread; throwing aborts the task
+int code = RustubeDlp.run(new String[]{"-o", "%(title)s.%(ext)s", "-P", outDir, url},
+    new OutputListener() {
+        @Override public void onStdout(String chunk) { System.out.print(chunk); }
+        @Override public void onStderr(String chunk) { System.err.print(chunk); }
+    });
+```
+
+Notes for Android / long-lived JVMs:
+- Copy `dist/android/arm64-v8a/librustube_dlp.so` (and `x86_64` if needed) into `app/src/main/jniLibs/<ABI>/`. Both are built with 16 KB ELF page alignment for Android 15+.
+- Pass `--cache-dir <context.getCacheDir()>` (or `--no-cache-dir`) when running from Android where the current working directory is read-only.
+- If using R8 / ProGuard, keep the JNI class names and callbacks:
+  ```proguard
+  -keep class com.rustubedlp.** { *; }
+  ```
+- All JNI strings use UTF-16 (`NewString` / `GetStringChars`), so 4-byte UTF-8 emojis in video titles work safely on Android ART, Windows, and Linux.
+- Native panics are caught at the FFI boundary and converted into Java exceptions / error codes instead of crashing the JVM.
+
+### Android (`arm64-v8a` / `x86_64`)
 
 ```sh
-rustup target add aarch64-linux-android
+rustup target add aarch64-linux-android x86_64-linux-android
 # NDK: download android-ndk-r27c-linux.zip from dl.google.com and unzip into .tools/
-./scripts/build-android.sh        # -> dist/rustube-dlp-android-arm64 (API 21+)
+./scripts/build-android.sh                # -> dist/android/arm64-v8a/librustube_dlp.so + dist/rustube-dlp-android-arm64
+ALL_ABIS=1 ./scripts/build-android.sh     # also builds dist/android/x86_64/librustube_dlp.so
 # or with an installed NDK:
 ANDROID_NDK_HOME=/path/to/ndk ./scripts/build-android.sh
 ```
 
 The script locates the NDK (`$ANDROID_NDK_HOME`, `$HOME/Android/Sdk/ndk/*`,
 `/opt/android-sdk/ndk/*`, or project-local `.tools/android-ndk-r27c`), sets
-the NDK clang linker + `CC/CXX/AR` for ring, cross-builds, strips, and
-copies the binary to `dist/`. It is a PIE executable: run it via Termux or
-adb shell on arm64 Android devices (needs network; ffmpeg merging needs an
-Android ffmpeg build on PATH, plain downloads work without it).
+the NDK clang linker + `CC/CXX/AR` for ring, cross-builds with 16 KB page
+alignment, strips with `--strip-unneeded`, verifies JNI exports and `NEEDED`
+libraries, and copies outputs to `dist/`.
 
 ### Windows (x86_64, GNU toolchain)
 
@@ -88,7 +139,7 @@ Android ffmpeg build on PATH, plain downloads work without it).
 rustup target add x86_64-pc-windows-gnu
 # llvm-mingw: download llvm-mingw-*-ucrt-ubuntu-*-x86_64.tar.xz from
 # github.com/mstorsjo/llvm-mingw releases and extract into .tools/
-./scripts/build-windows.sh        # -> dist/rustube-dlp-windows-x64.exe
+./scripts/build-windows.sh        # -> dist/rustube_dlp.dll + dist/rustube-dlp-windows-x64.exe
 ```
 
 Uses llvm-mingw's clang as the linker with `crt-static` (only Windows

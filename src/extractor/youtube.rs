@@ -18,11 +18,17 @@
 //! does), which also seeds VISITOR_INFO1_LIVE etc.
 
 use anyhow::{Context, Result};
+use once_cell::sync::Lazy;
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use crate::extractor::types::{Format, VideoInfo};
+use crate::output::OutputSink;
 use crate::util::ext_from_mime;
 
 // YouTube's well-known public Innertube web-client key (the same key every
@@ -104,6 +110,10 @@ pub struct ExtractOpts {
     pub verbose: bool,
     pub client_names: Vec<String>,
     pub po_token: Option<String>,
+    pub proxy: Option<String>,
+    pub cache_dir: Option<PathBuf>,
+    pub no_cache_dir: bool,
+    pub out: Arc<OutputSink>,
 }
 
 /// Fetch watch-page HTML once: gives visitorData + player JS URL for WEB.
@@ -131,23 +141,79 @@ pub struct TvContext {
     pub js_url: Option<String>,
 }
 
-static TV_CACHE: tokio::sync::Mutex<Option<TvContext>> = tokio::sync::Mutex::const_new(None);
+const TV_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const MAX_TV_CACHE_ENTRIES: usize = 16;
 
-pub async fn fetch_tv_context(http: &Client, video_id: &str) -> Result<TvContext> {
-    // Process-wide cache: tv page + player JS are fetched once per run.
-    {
-        let guard = TV_CACHE.lock().await;
-        if let Some(c) = &*guard { return Ok(c.clone()); }
-    }
-    let fresh = fetch_tv_context_uncached(http, video_id).await?;
-    *TV_CACHE.lock().await = Some(fresh.clone());
-    Ok(fresh)
+struct CachedTvContext {
+    ctx: TvContext,
+    created_at: Instant,
+    generation: u64,
 }
 
-/// Drop the cached tv context so the next fetch mints a fresh session
-/// (used when a session gets flagged / tokens come back capped).
-pub async fn invalidate_tv_cache() {
-    *TV_CACHE.lock().await = None;
+static NEXT_TV_GEN: AtomicU64 = AtomicU64::new(1);
+static TV_CACHE: Lazy<RwLock<HashMap<Option<String>, CachedTvContext>>> =
+    Lazy::new(|| RwLock::new(HashMap::new()));
+
+pub async fn fetch_tv_context(http: &Client, video_id: &str, proxy_key: Option<&str>) -> Result<(TvContext, u64)> {
+    let key = proxy_key.map(|s| s.to_string());
+    let now = Instant::now();
+    // Read lock is never held across `.await`.
+    {
+        let guard = TV_CACHE.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.get(&key) {
+            if now.duration_since(entry.created_at) < TV_CACHE_TTL {
+                return Ok((entry.ctx.clone(), entry.generation));
+            }
+        }
+    }
+    let fresh = fetch_tv_context_uncached(http, video_id).await?;
+    let mut guard = TV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if let Some(entry) = guard.get(&key) {
+        if now.duration_since(entry.created_at) < TV_CACHE_TTL {
+            return Ok((entry.ctx.clone(), entry.generation));
+        }
+    }
+    if guard.len() >= MAX_TV_CACHE_ENTRIES && !guard.contains_key(&key) {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, v)| v.created_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    let generation = NEXT_TV_GEN.fetch_add(1, Ordering::Relaxed);
+    guard.insert(
+        key,
+        CachedTvContext {
+            ctx: fresh.clone(),
+            created_at: now,
+            generation,
+        },
+    );
+    Ok((fresh, generation))
+}
+
+/// Drop the cached tv context for `proxy_key` so the next fetch mints a fresh
+/// session (used when a session gets flagged / tokens come back capped).
+/// When `observed_gen` is `Some(g)`, only invalidates if the entry still
+/// matches generation `g`.
+pub fn invalidate_tv_cache(proxy_key: Option<&str>, observed_gen: Option<u64>) {
+    let key = proxy_key.map(|s| s.to_string());
+    let mut guard = TV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+    match observed_gen {
+        Some(g) => {
+            if let Some(entry) = guard.get(&key) {
+                if entry.generation == g {
+                    guard.remove(&key);
+                }
+            }
+        }
+        None => {
+            guard.remove(&key);
+        }
+    }
 }
 
 async fn fetch_tv_context_uncached(http: &Client, video_id: &str) -> Result<TvContext> {
@@ -235,7 +301,7 @@ pub async fn find_hls_manifest(http: &Client, video_id: &str, opts: &ExtractOpts
         if client.name == "web" { continue; } // needs page visitor context; visionos/tv/ios suffice here
         if matches!(client.name, "visionos" | "tv_samsung" | "ios_producer" | "web_embedded") && !tv_tried {
             tv_tried = true;
-            tv_ctx = fetch_tv_context(http, video_id).await.ok();
+            tv_ctx = fetch_tv_context(http, video_id, opts.proxy.as_deref()).await.ok().map(|(c, _)| c);
         }
         if client.name == "web_embedded" && embed_ctx.is_none() && !embed_tried {
             embed_tried = true;
@@ -407,7 +473,7 @@ pub async fn extract(http: &Client, video_id: &str, is_music: bool, opts: &Extra
             // page's canonicalUrl points at the playable trailer video.
             if let Some(canon) = fetch_canonical_id(http, video_id).await {
                 if canon != video_id {
-                    if opts.verbose { eprintln!("[youtube] {} redirects to canonical {}", video_id, canon); }
+                    if opts.verbose { opts.out.stderr_ln(&format!("[youtube] {} redirects to canonical {}", video_id, canon)); }
                     return extract_inner(http, &canon, is_music, opts, true).await;
                 }
             }
@@ -449,9 +515,9 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
             tv_tried = true;
             // One retry: tv page/ytcfg fetches are occasionally flaky.
             for attempt in 0..2 {
-                match fetch_tv_context(http, video_id).await {
-                    Ok(t) => { if page_js.is_none() { page_js = t.js_url.clone(); } tv_ctx = Some(t); break; }
-                    Err(e) => { if opts.verbose { eprintln!("[youtube] tv context fetch failed (attempt {}): {}", attempt + 1, e); } }
+                match fetch_tv_context(http, video_id, opts.proxy.as_deref()).await {
+                    Ok((t, _)) => { if page_js.is_none() { page_js = t.js_url.clone(); } tv_ctx = Some(t); break; }
+                    Err(e) => { if opts.verbose { opts.out.stderr_ln(&format!("[youtube] tv context fetch failed (attempt {}): {}", attempt + 1, e)); } }
                 }
             }
         }
@@ -461,7 +527,7 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
         }
         let data = match player_request(http, &client, video_id, visitor.as_deref(), tv_ctx.as_ref(), embed_ctx.as_ref()).await {
             Ok(d) => d,
-            Err(e) => { last_err = format!("{}: {}", name, e); if opts.verbose { eprintln!("[youtube] client {} failed: {}", name, e); } continue; }
+            Err(e) => { last_err = format!("{}: {}", name, e); if opts.verbose { opts.out.stderr_ln(&format!("[youtube] client {} failed: {}", name, e)); } continue; }
         };
         let status = data.get("playabilityStatus").and_then(|p| p.get("status")).and_then(|s| s.as_str()).unwrap_or("");
         if status != "OK" && status != "LOGIN_REQUIRED" {
@@ -469,7 +535,7 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
             let sub = data.get("playabilityStatus").and_then(|p| p.get("subreason")).and_then(|s| s.get("runs")).and_then(|r| r.as_array())
                 .map(|a| a.iter().filter_map(|x| x.get("text")).filter_map(|t| t.as_str()).collect::<Vec<&str>>().join(" ")).unwrap_or_default();
             last_err = format!("{}: {} {}", name, reason, sub);
-            if opts.verbose { eprintln!("[youtube] client {} not playable: {} {}", name, reason, sub); }
+            if opts.verbose { opts.out.stderr_ln(&format!("[youtube] client {} not playable: {} {}", name, reason, sub)); }
             continue;
         }
         if hls_candidate.is_none() {
@@ -484,9 +550,9 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
             for (idx, f) in formats.iter_mut().enumerate() {
                 let _ = idx;
                 if let Some(c) = f.signature_cipher.clone() {
-                    match crate::player::decipher_cipher(http, &js_url, &c).await {
+                    match crate::player::decipher_cipher(http, &js_url, &c, opts.cache_dir.as_deref(), opts.no_cache_dir).await {
                         Ok(u) => { f.url = Some(crate::player::transform_n(&u).unwrap_or(u)); }
-                        Err(e) => { if opts.verbose { eprintln!("[youtube] sig transpiler: {} (format {} unusable)", e, f.format_id); } }
+                        Err(e) => { if opts.verbose { opts.out.stderr_ln(&format!("[youtube] sig transpiler: {} (format {} unusable)", e, f.format_id)); } }
                     }
                 }
             }
@@ -538,7 +604,12 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
         info.channel = info.uploader.clone();
         // best ext for template when combined present
         info.ext = if formats.iter().any(|f| f.is_combined()) {
-            formats.iter().filter(|f| f.is_combined()).max_by(|a, b| a.score_video().partial_cmp(&b.score_video()).unwrap()).unwrap().ext.clone()
+            formats
+                .iter()
+                .filter(|f| f.is_combined())
+                .max_by(|a, b| a.score_video().partial_cmp(&b.score_video()).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|f| f.ext.clone())
+                .unwrap_or_else(|| "mp4".into())
         } else if let Some(f) = formats.first() { f.ext.clone() } else { "mp4".into() };
         let _ = i64url(&vd, &["viewCount"]);
         return Ok((info, client.name.to_string(), page_js));

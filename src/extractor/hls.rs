@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use reqwest::Client;
 use tokio::io::AsyncWriteExt;
 
+use crate::output::OutputSink;
+
 #[derive(Debug, Clone)]
 pub struct Rendition {
     pub uri: String,
@@ -112,7 +114,7 @@ pub fn best_audio(renditions: &[Rendition]) -> Option<&Rendition> {
 }
 
 /// Download a media playlist's segments (init segment first) into dest (.part then rename).
-pub async fn download_hls(http: &Client, playlist_url: &str, dest: &std::path::Path, quiet: bool) -> Result<u64> {
+pub async fn download_hls(http: &Client, playlist_url: &str, dest: &std::path::Path, quiet: bool, out: &OutputSink) -> Result<u64> {
     let text = http.get(playlist_url).send().await.context("fetching HLS media playlist")?.text().await.context("reading HLS media playlist")?;
     let mut segments: Vec<String> = Vec::new();
     let mut init_seg: Option<String> = None;
@@ -130,7 +132,7 @@ pub async fn download_hls(http: &Client, playlist_url: &str, dest: &std::path::P
     if let Some(parent) = part.parent() { tokio::fs::create_dir_all(parent).await.ok(); }
     let mut file = tokio::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&part).await?;
     let mut total: u64 = 0;
-    let mut fetch_one = |url: String| {
+    let fetch_one = |url: String| {
         let http = http.clone();
         async move {
             let bytes = http.get(&url).send().await?.error_for_status()?.bytes().await?;
@@ -147,10 +149,10 @@ pub async fn download_hls(http: &Client, playlist_url: &str, dest: &std::path::P
         let b = fetch_one(seg).await?;
         file.write_all(&b).await?;
         total += b.len() as u64;
-        if !quiet { eprint!("\r[HLS] {}/{} segments   ", i + 1, n); }
+        if !quiet { out.stderr(&format!("\r[HLS] {}/{} segments   ", i + 1, n)); }
     }
     file.flush().await.ok();
-    if !quiet { eprintln!(); }
+    if !quiet { out.stderr_ln(""); }
     drop(file);
     tokio::fs::rename(&part, dest).await.context("finalizing HLS download")?;
     Ok(total)

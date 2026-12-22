@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Cross-compile rustube-dlp for Windows x86_64 (windows-gnu target, static CRT).
+# Builds both the CLI executable and the JNI shared library (.dll).
 #
 # Prerequisites (one-time):
 #   rustup target add x86_64-pc-windows-gnu
 #   llvm-mingw — either:
-#     * project-local: .tools/llvm-mingw-*-ucrt-ubuntu-22.04-x86_64 (see README), or
+#     * project-local: .tools/llvm-mingw-*-ucrt-ubuntu-*-x86_64 (see README), or
 #     * env LLVM_MINGW_HOME pointing at an llvm-mingw install, or
 #     * x86_64-w64-mingw32-clang already on PATH.
 #
 # Usage:
-#   ./scripts/build-windows.sh          # -> dist/rustube-dlp-windows-x64.exe
+#   ./scripts/build-windows.sh
+# Outputs:
+#   dist/rustube_dlp.dll
+#   dist/rustube-dlp-windows-x64.exe
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,7 +39,7 @@ if [ -z "$LLVM_MINGW" ]; then
     else
         echo "error: llvm-mingw not found." >&2
         echo "Download llvm-mingw-*-ucrt-ubuntu-*-x86_64.tar.xz from" >&2
-        echo "github.com/mstorsjo/llvm-mingw into .tools/, or set LLVM_MINGW_HOME." >&2
+        echo "github.com/mstorsjo/llvm-mingw releases into .tools/, or set LLVM_MINGW_HOME." >&2
         exit 1
     fi
 fi
@@ -65,12 +69,28 @@ echo "Linker:     $BIN/${HOST_TRIPLE}-clang"
 cargo build --target "$TARGET" --release "$@"
 
 mkdir -p dist
-OUT="dist/rustube-dlp-windows-x64.exe"
-cp "target/${TARGET}/release/rustube-dlp.exe" "$OUT"
+EXE="dist/rustube-dlp-windows-x64.exe"
+DLL="dist/rustube_dlp.dll"
+cp "target/${TARGET}/release/rustube-dlp.exe" "$EXE"
+cp "target/${TARGET}/release/rustube_dlp.dll" "$DLL"
 STRIP="$BIN/${HOST_TRIPLE}-strip"
 [ -x "$STRIP" ] || STRIP="$BIN/llvm-strip"
-[ -x "$STRIP" ] && "$STRIP" "$OUT" || true
+if [ -x "$STRIP" ]; then
+    "$STRIP" "$EXE" || true
+    "$STRIP" --strip-unneeded "$DLL" || true
+fi
 
-echo "Built: $OUT"
-file "$OUT" || true
-ls -lh "$OUT"
+echo "Built: $DLL"
+file "$DLL" || true
+ls -lh "$DLL"
+echo "JNI exports:"
+"$BIN/llvm-objdump" -p "$DLL" | grep -E "JNI_OnLoad|Java_com_rustubedlp_RustubeDlp_" || {
+    echo "error: missing expected JNI exports in $DLL" >&2
+    exit 1
+}
+echo "DLL imports:"
+"$BIN/llvm-objdump" -p "$DLL" | grep "DLL Name:" || true
+
+echo "Built: $EXE"
+file "$EXE" || true
+ls -lh "$EXE"

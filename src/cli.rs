@@ -118,6 +118,14 @@ pub struct Cli {
     #[arg(long = "proxy", value_name = "URL")]
     pub proxy: Option<String>,
 
+    /// Directory for player JS cache (overrides YTDLP_RUST_CACHE_DIR; useful on Android).
+    #[arg(long = "cache-dir", value_name = "DIR")]
+    pub cache_dir: Option<String>,
+
+    /// Do not read or write the on-disk player JS cache.
+    #[arg(long = "no-cache-dir")]
+    pub no_cache_dir: bool,
+
     /// Cookies file (Netscape format). Accepted for compat; not yet applied in v1.
     #[arg(long = "cookies", value_name = "FILE")]
     pub cookies: Option<String>,

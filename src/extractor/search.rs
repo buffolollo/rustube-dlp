@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 use crate::extractor::youtube::{client_by_name, InnertubeClient};
+use crate::output::OutputSink;
 
 /// Safety caps for `…all:` searches (see module docs).
 pub const ALL_CAP_ENTRIES: usize = 1000;
@@ -495,6 +496,7 @@ async fn search_with(
     params: Option<&str>,
     want: usize,
     verbose: bool,
+    sink: &OutputSink,
 ) -> Result<Vec<SearchEntry>> {
     let origin = match kind {
         SearchKind::Youtube => "https://www.youtube.com",
@@ -528,14 +530,14 @@ async fn search_with(
             }
         }
         if verbose {
-            eprintln!(
+            sink.stderr_ln(&format!(
                 "[{}] search {:?} ({} page {}): {} results",
                 kind.extractor(),
                 query,
                 client.name,
                 page,
                 out.len()
-            );
+            ));
         }
         if out.len() >= want || added == 0 {
             break;
@@ -561,6 +563,7 @@ pub async fn search(
     query: &str,
     want: usize,
     verbose: bool,
+    sink: &OutputSink,
 ) -> Result<Vec<SearchEntry>> {
     if query.trim().is_empty() {
         anyhow::bail!("empty search query");
@@ -589,7 +592,7 @@ pub async fn search(
     }
     let mut last_err = String::new();
     for (client, params) in &attempts {
-        match search_with(http, client, kind, query, *params, want, verbose).await {
+        match search_with(http, client, kind, query, *params, want, verbose, sink).await {
             Ok(entries) if !entries.is_empty() => return Ok(entries),
             Ok(_) => {
                 last_err = format!("{} returned no results", client.name);
@@ -597,7 +600,7 @@ pub async fn search(
             Err(e) => {
                 last_err = format!("{}: {:#}", client.name, e);
                 if verbose {
-                    eprintln!("[{}] client {} failed: {:#}", kind.extractor(), client.name, e);
+                    sink.stderr_ln(&format!("[{}] client {} failed: {:#}", kind.extractor(), client.name, e));
                 }
             }
         }
@@ -1377,14 +1380,14 @@ mod tests {
     #[ignore = "requires network"]
     async fn live_search_youtube_and_music() {
         let http = reqwest::Client::builder().cookie_store(true).build().unwrap();
-        let yt = search(&http, SearchKind::Youtube, "Shape of You Ed Sheeran", 3, false)
+        let yt = search(&http, SearchKind::Youtube, "Shape of You Ed Sheeran", 3, false, &OutputSink::stdio())
             .await
             .unwrap();
         assert_eq!(yt.len(), 3);
         assert!(yt.iter().all(|e| e.id.len() == 11 && !e.title.is_empty()));
         assert!(yt[0].title.contains("Shape of You"));
 
-        let mu = search(&http, SearchKind::Music, "Shape of You Ed Sheeran", 3, false)
+        let mu = search(&http, SearchKind::Music, "Shape of You Ed Sheeran", 3, false, &OutputSink::stdio())
             .await
             .unwrap();
         assert_eq!(mu.len(), 3);

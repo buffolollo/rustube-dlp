@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
+use crate::output::OutputSink;
 use proto::{float_field, get_all_i32, get_bool, get_i32, get_i64, get_len, get_str, get_varint, len_field, parse_fields, FormatId};
 
 #[derive(Clone)]
@@ -246,7 +247,7 @@ impl State {
 }
 
 /// Fetch one track (by itag) via SABR and write it to `dest` (.part then rename).
-pub async fn fetch_track(http: &reqwest::Client, video_id: &str, itag: i64, dest: &Path, quiet: bool, po_token_str: Option<&str>, pot_provider_url: Option<&str>) -> Result<u64> {
+pub async fn fetch_track(http: &reqwest::Client, video_id: &str, itag: i64, dest: &Path, quiet: bool, po_token_str: Option<&str>, pot_provider_url: Option<&str>, out: &OutputSink) -> Result<u64> {
     let po_token: Option<Vec<u8>> = po_token_str.map(|t| {
         let d = crate::util::base64_url_decode(t);
         if d.is_empty() { t.as_bytes().to_vec() } else { d }
@@ -283,7 +284,7 @@ pub async fn fetch_track(http: &reqwest::Client, video_id: &str, itag: i64, dest
     let mut stall_cycles: u32 = 0;
     let mut last_progress_ms: i64 = -1;
     loop {
-        match cycle(http, &mut state, target_itag, &mut file, &mut written, quiet).await {
+        match cycle(http, &mut state, target_itag, &mut file, &mut written, quiet, out).await {
             Ok(()) => {
                 errors = 0;
                 if state.done || state.target.done() { break; }
@@ -319,7 +320,7 @@ pub async fn fetch_track(http: &reqwest::Client, video_id: &str, itag: i64, dest
     file.flush().await.ok();
     drop(file);
     tokio::fs::rename(&part, dest).await.context("SABR: finalizing file")?;
-    if !quiet { eprintln!(); }
+    if !quiet { out.stderr_ln(""); }
     Ok(written)
 }
 
@@ -336,7 +337,7 @@ async fn mint_pot(http: &reqwest::Client, base: &str, binding: &str) -> Result<V
     Ok(d)
 }
 
-async fn cycle(http: &reqwest::Client, st: &mut State, target_itag: i32, file: &mut tokio::fs::File, written: &mut u64, quiet: bool) -> Result<()> {
+async fn cycle(http: &reqwest::Client, st: &mut State, target_itag: i32, file: &mut tokio::fs::File, written: &mut u64, quiet: bool, out: &OutputSink) -> Result<()> {
     let body = st.build_request();
     let url = if st.server_url.contains('?') { format!("{}&rn={}", st.server_url, st.request_number) } else { format!("{}?rn={}", st.server_url, st.request_number) };
     let resp = http.post(&url)
@@ -401,9 +402,9 @@ async fn cycle(http: &reqwest::Client, st: &mut State, target_itag: i32, file: &
                     let end = info.start_ms + info.duration_ms;
                     if end > st.target.downloaded_ms { st.target.downloaded_ms = end; }
                     if !quiet && st.target.total_end_ms > 0 {
-                        eprint!("\r[SABR] {:5.1}% ({} ms / {} ms)   ", st.target.downloaded_ms as f64 * 100.0 / st.target.total_end_ms as f64, st.target.downloaded_ms, st.target.total_end_ms);
+                        out.stderr(&format!("\r[SABR] {:5.1}% ({} ms / {} ms)   ", st.target.downloaded_ms as f64 * 100.0 / st.target.total_end_ms as f64, st.target.downloaded_ms, st.target.total_end_ms));
                     } else if !quiet {
-                        eprint!("\r[SABR] segment {} ({} ms)   ", info.sequence_number, st.target.downloaded_ms);
+                        out.stderr(&format!("\r[SABR] segment {} ({} ms)   ", info.sequence_number, st.target.downloaded_ms));
                     }
                 }
                 ump::NEXT_REQUEST_POLICY => {
@@ -442,17 +443,17 @@ async fn cycle(http: &reqwest::Client, st: &mut State, target_itag: i32, file: &
                                 // Mint a fresh token *now* (on pending), like googlevideo.
                                 st.pot_minted_this_stall = true;
                                 match mint_pot(http, &base, &st.video_id).await {
-                                    Ok(tok) => { st.po_token = Some(tok); st.po_introduced = true; if !quiet { eprintln!("\n[SABR] minted fresh PO token from provider"); } }
-                                    Err(e) => { if !quiet { eprintln!("\n[SABR] WARNING: POT provider mint failed: {}", e); } }
+                                    Ok(tok) => { st.po_token = Some(tok); st.po_introduced = true; if !quiet { out.stderr_ln("\n[SABR] minted fresh PO token from provider"); } }
+                                    Err(e) => { if !quiet { out.stderr_ln(&format!("\n[SABR] WARNING: POT provider mint failed: {}", e)); } }
                                 }
                             }
                         }
                     }
                     if status == 2 && !st.po_token.is_some() {
                         // googlevideo: status 2 = attestation pending, needs PO token mint + resume.
-                        if !quiet { eprintln!("\n[SABR] stream protection: attestation pending (PO token required to continue)"); }
+                        if !quiet { out.stderr_ln("\n[SABR] stream protection: attestation pending (PO token required to continue)"); }
                     } else if status != 0 && !quiet {
-                        eprintln!("\n[SABR] WARNING: stream protection status={}", status);
+                        out.stderr_ln(&format!("\n[SABR] WARNING: stream protection status={}", status));
                     }
                 }
                 _ => {}
