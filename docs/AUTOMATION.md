@@ -82,8 +82,17 @@ YTDLP_BIN=./target/release/rustube-dlp ./scripts/canary.sh
    (`Fix <class>: … (closes #N)`), push. Close the issue with evidence.
 8. **Auto-tag**: only after steps 5–7 pass *and* canary is fully green —
    bump patch version in `Cargo.toml` (e.g. `0.1.0 → 0.1.1`), tag `vX.Y.Z`,
-   build release assets for Linux/Windows/Android + `SHA256SUMS`, and
-   `gh release create`. One tag per fix batch; never tag on a red canary.
+   build **all** release assets and `gh release create` with them.
+   Required assets (flat names, no release ships without the shared libs):
+   - `rustube-dlp-linux-x64` (executable)
+   - `librustube_dlp-linux-x86_64.so` (shared library, from `cargo build --release --lib`)
+   - `rustube-dlp-windows-x64.exe` (executable)
+   - `librustube_dlp-windows-x64.dll` (shared library, from `scripts/build-windows.sh`)
+   - `rustube-dlp-android-arm64` (executable)
+   - `librustube_dlp-android-arm64-v8a.so` + `librustube_dlp-android-x86_64.so`
+     (per-ABI JNI shared libraries from `scripts/build-android.sh`, copied flat from `dist/android/<abi>/`)
+   - `SHA256SUMS` covering every asset above
+   One tag per fix batch; never tag on a red canary.
 
 ## Guardrails
 
