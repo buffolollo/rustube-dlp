@@ -23,7 +23,7 @@ public final class RustubeDlpJniTest {
     public static void main(String[] args) throws Exception {
         // 1. Version
         String ver = RustubeDlp.version();
-        assertEquals("0.1.2", ver, "library version");
+        assertEquals("0.1.3", ver, "library version");
         System.out.println("[PASS] version: " + ver);
 
         // 2. --version
