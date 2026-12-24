@@ -46,7 +46,9 @@ check() {
                 ;;
             http*)
                 local code
-                code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-1023' --max-time 25 "$first")"
+                # -L: googlevideo occasionally 302-redirects between rr hosts;
+                # the product downloader follows redirects too, so verify the final status.
+                code="$(curl -sL -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-1023' --max-time 25 "$first")"
                 if [ "$code" = "206" ]; then status="OK"; detail="direct URL 206"; else detail="direct URL HTTP $code"; fi
                 ;;
             *)
