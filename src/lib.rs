@@ -156,8 +156,8 @@ pub async fn execute_args_async(args: &[String], out: Arc<OutputSink>) -> i32 {
 }
 
 async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
-    if cli.cookies.is_some() && !cli.no_warnings {
-        out.stderr_ln("WARNING: --cookies is accepted for compatibility but not yet applied in v1 (see README roadmap).");
+    if cli.cookies.is_some() && cli.verbose && !cli.quiet {
+        out.stderr_ln("[youtube] applying cookies from file for authenticated requests");
     }
     if cli.po_token.is_some() && !cli.quiet && cli.verbose {
         out.stderr_ln("[youtube] --po-token will be sent for SABR attestation when needed.");
@@ -179,7 +179,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
     }
 
     let proxy_opt = cli.proxy.as_deref();
-    let (mut http, mut http_gen) = runtime::get_http_client(proxy_opt)?;
+    let (mut http, mut http_gen) = runtime::get_http_client(proxy_opt, cli.cookies.as_deref())?;
     let cache_dir = cli.cache_dir.as_ref().map(PathBuf::from);
 
     // ---- search inputs: classify, list, or expand to watch URLs ----
@@ -256,7 +256,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
             for _ in 0..2 {
                 extractor::youtube::invalidate_tv_cache(proxy_opt, None);
                 runtime::invalidate_http_session(proxy_opt, http_gen);
-                if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt) {
+                if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt, cli.cookies.as_deref()) {
                     http = fresh_http;
                     http_gen = fresh_gen;
                 }
@@ -381,7 +381,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
                 }
                 extractor::youtube::invalidate_tv_cache(proxy_opt, None);
                 runtime::invalidate_http_session(proxy_opt, http_gen);
-                if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt) {
+                if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt, cli.cookies.as_deref()) {
                     http = fresh_http;
                     http_gen = fresh_gen;
                 }

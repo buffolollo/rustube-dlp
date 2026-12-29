@@ -126,7 +126,7 @@ pub struct Cli {
     #[arg(long = "no-cache-dir")]
     pub no_cache_dir: bool,
 
-    /// Cookies file (Netscape format). Accepted for compat; not yet applied in v1.
+    /// Cookies file (Netscape format, e.g. exported from your browser) sent on all requests; bypasses bot sign-in checks when the IP is flagged.
     #[arg(long = "cookies", value_name = "FILE")]
     pub cookies: Option<String>,
 
