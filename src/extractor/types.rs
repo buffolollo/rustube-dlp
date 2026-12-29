@@ -25,6 +25,10 @@ pub struct Format {
     pub asr: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filesize: Option<u64>,
+    /// Estimated size when the extractor only knows bitrate × duration
+    /// (e.g. SoundCloud transcodings); not a hard download length.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filesize_approx: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamic_range: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -75,15 +79,35 @@ pub struct VideoInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uploader_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader_url: Option<String>,
+    /// Display artist when it differs from the uploader (SoundCloud publisher
+    /// metadata); falls back to uploader when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<i64>,
+    /// Exact duration in milliseconds when available (SoundCloud); used for
+    /// yt-dlp-compatible JSON while `duration` stays whole seconds.
+    #[serde(skip)]
+    pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub like_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repost_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_timestamp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_timestamp: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upload_date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

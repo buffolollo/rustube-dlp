@@ -38,7 +38,7 @@ check() {
     local detail="rc=$rc"
     if [ $rc -eq 0 ] && [ -n "$first" ]; then
         case "$first" in
-            *manifest.googlevideo.com*|*index.m3u8)
+            *manifest.googlevideo.com*|*index.m3u8|*playlist.m3u8*)
                 if [ "${EXPECT:-direct}" = "hls" ] || [ "${EXPECT:-direct}" = "any" ]; then status="OK"; detail="HLS playlist URL"; fi
                 ;;
             *sabr=1*)
@@ -76,6 +76,8 @@ EXPECT=direct check youtu-be-form "Flipper One (youtu.be)" "https://youtu.be/A51
 EXPECT=direct check shorts-form "Hot N Cold (shorts form)" "https://www.youtube.com/shorts/ycQgsMqnmhs" -f 140
 EXPECT=any    check search-youtube "ytsearch Hot N Cold" "ytsearch:Hot N Cold Katy Perry" -f 140
 EXPECT=any    check search-music "ytmsearch Shape of You" "ytmsearch:Shape of You Ed Sheeran" -f 140
+EXPECT=hls    check soundcloud "SoundCloud HLS track" "https://soundcloud.com/explorersoftheinternet/christmas2021" -f hls_aac_160k
+EXPECT=any    check search-soundcloud "scsearch Christmas Tune" "scsearch:christmas explorers of the internet" -f hls_aac_160k
 
 # End-to-end download check (primary path): 140 audio must download playable.
 DL_NAME="download-e2e"; DL_CLASS="download"

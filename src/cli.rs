@@ -1,19 +1,23 @@
 use clap::Parser;
 
-/// Native yt-dlp in pure Rust. YouTube / YouTube Music only.
+/// Native yt-dlp in pure Rust. YouTube / YouTube Music / SoundCloud (URLs).
 /// No Python. No JavaScript runtime. No external JS engine.
 #[derive(Parser, Debug, Clone)]
-#[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music only)", long_about = None)]
+#[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music / SoundCloud)", long_about = None)]
 pub struct Cli {
-    /// URL or video ID(s) to download. YouTube / youtu.be / music.youtube.com / shorts.
+    /// URL or video ID(s) to download. YouTube / youtu.be / music.youtube.com / shorts,
+    /// or SoundCloud track URLs (soundcloud.com, on.soundcloud.com, api track URLs).
     /// Search inputs also accepted: ytsearch:<q>, ytsearch<N>:<q>, ytsearchall:<q>,
     /// ytmsearch:<q> (YouTube Music), ytmsearch<N>:<q>, ytmsearchall:<q>,
+    /// scsearch:<q> / scsearch<N>:<q> / scsearchall:<q> (SoundCloud),
     /// youtube.com/results?search_query=<q>, music.youtube.com/search?q=<q>,
-    /// or bare words (see --default-search; unquoted words are joined into one query).
+    /// soundcloud.com/search?q=<q>, or bare words (see --default-search;
+    /// unquoted words are joined into one query).
     pub urls: Vec<String>,
 
     /// Prefix for bare (non-URL) inputs: auto (guess YouTube search), auto_warning,
-    /// error, ytsearch, ytsearchall, ytmsearch, ytmsearchall. Default: auto.
+    /// error, ytsearch, ytsearchall, ytmsearch, ytmsearchall, scsearch, scsearchall
+    /// (plus ytmusicsearch*/soundcloudsearch* aliases). Default: auto.
     #[arg(long = "default-search", value_name = "PREFIX", default_value = "auto")]
     pub default_search: String,
 

@@ -1,6 +1,6 @@
 # rustube-dlp
 
-A native **yt-dlp in pure Rust** — YouTube / YouTube Music only.
+A native **yt-dlp in pure Rust** — YouTube / YouTube Music / SoundCloud.
 **No Python. No JavaScript runtime. No JS engine. No external interpreter processes.**
 
 The only external binary ever invoked is `ffmpeg`, and only for what yt-dlp
@@ -16,6 +16,7 @@ audio extraction/transcoding.
 | Download + merge `bestvideo+bestaudio` via ffmpeg | ✅ live-verified |
 | Audio extraction `-x` (mp3/m4a/opus/flac/wav/best) | ✅ live-verified (Music URL) |
 | YouTube Music URLs | ✅ same extractor |
+| SoundCloud track URLs + search (`scsearch:`) | ✅ live-verified; hydration/API extraction, HLS AAC (96k/160k) download, paginated search, `-F`/`-j`/`-J`/`-g`/`-x` |
 | Search (`ytsearch:` / `ytmsearch:` + results/search URLs) | ✅ InnerTube search, paginated; `-j`/`-J`/`--flat-playlist`/list modes from flat entries |
 | Parallel ranged downloader (`-N`, default 8) | ✅ with per-chunk retry/resume |
 | Format selector (`/`, `+`, `[height<=720]` …) | ✅ subset, unit-tested |
@@ -162,6 +163,12 @@ rustube-dlp -f "bestvideo[height<=720]+bestaudio/best" "URL"
 # audio only, from YouTube Music
 rustube-dlp -x --audio-format mp3 "https://music.youtube.com/watch?v=xxxxxxxxxxx"
 
+# SoundCloud track URLs (no search): metadata, formats, download, audio extraction
+rustube-dlp -F "https://soundcloud.com/explorersoftheinternet/christmas2021"
+rustube-dlp -j "https://soundcloud.com/explorersoftheinternet/christmas2021"
+rustube-dlp -x --audio-format mp3 "https://soundcloud.com/explorersoftheinternet/christmas2021"
+rustube-dlp "https://soundcloud.com/<user>/<track>"   # default selects best HLS AAC (160k)
+
 # output control
 rustube-dlp -o "%(uploader)s - %(title)s.%(ext)s" -P ~/Music "URL"   # -P accepts any dir you choose
 rustube-dlp -N 16 "URL"        # 16 parallel ranged chunks
@@ -169,7 +176,11 @@ rustube-dlp --youtube-client android,ios "URL"
 ```
 
 Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
-`youtu.be/`, `/shorts/`, `/embed/`, `/live/`, bare 11-char video ID.
+`youtu.be/`, `/shorts/`, `/embed/`, `/live/`, bare 11-char video ID, and
+SoundCloud track URLs (`soundcloud.com/<user>/<track>`, `www.`/`m.` hosts,
+`on.soundcloud.com` short links, private `/secret-token` paths, API track
+URLs; tracking query params such as `?si=`/`utm_*` are ignored), and
+SoundCloud search URLs (`soundcloud.com/search?q=...`).
 
 ### Search
 
@@ -177,20 +188,25 @@ Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
 # list results only (flat entries: id, title, uploader, duration-seconds)
 rustube-dlp --flat-playlist "ytsearch5:Shape of You Ed Sheeran"
 rustube-dlp --flat-playlist "ytmsearch5:Shape of You Ed Sheeran"
+rustube-dlp --flat-playlist "scsearch5:christmas explorers of the internet"
 
 # download the top hit(s) — plain prefix = 1, N = N, all = paginate (cap 1000)
 rustube-dlp "ytsearch:Shape of You Ed Sheeran"
 rustube-dlp -x --audio-format mp3 "ytmsearch:Shape of You Ed Sheeran"
 rustube-dlp -g -f 140 "ytsearch2:Shape of You Ed Sheeran"
+rustube-dlp -x --audio-format mp3 "scsearch:christmas explorers of the internet"
 
 # results / search-page URLs, and bare words (quoting optional: words join)
 rustube-dlp --flat-playlist "https://www.youtube.com/results?search_query=lofi+beats"
 rustube-dlp --flat-playlist "https://music.youtube.com/search?q=lofi+beats"
+rustube-dlp --flat-playlist "https://soundcloud.com/search?q=christmas+explorers+of+the+internet"
 rustube-dlp --default-search ytmsearch --flat-playlist hot n cold katy perry
+rustube-dlp --default-search scsearch --flat-playlist christmas explorers of the internet
 rustube-dlp lofi beats            # --default-search auto (YouTube search)
 
 # machine-readable: -j one flat JSON per entry, -J one playlist JSON
 rustube-dlp -J "ytmsearch3:Shape of You Ed Sheeran"
+rustube-dlp -J "scsearch3:christmas explorers of the internet"
 ```
 
 Search uses the InnerTube `youtubei/v1/search` endpoint (WEB client for
@@ -198,10 +214,14 @@ YouTube, WEB_REMIX Songs-filtered for `ytmsearch:` with an unfiltered
 Music fallback; ANDROID fallback for YouTube), follows continuation
 tokens across pages (safety cap: 1000 entries / 60 pages for `…all:`),
 and parser-collects only playable video entries (playlists/channels/
-artists in Music results are skipped). A plain `ytsearch:` downloads
-1 result, but listing modes (`-j`, `-J`, `--flat-playlist`, `-s`,
-`--get-title/id/duration`) fetch one page (20) so the listing is useful;
-an explicit count (`ytsearch5:`, `ytsearchall:`) is honoured everywhere.
+artists in Music results are skipped). SoundCloud search uses
+`api-v2.soundcloud.com/search` with a public `apiClient` id scraped from
+SoundCloud's hydration JSON, filters `kind == "track"`, and follows
+`next_href` (`linked_partitioning=1`) across pages. A plain `ytsearch:`/
+`ytmsearch:`/`scsearch:` downloads 1 result, but listing modes (`-j`, `-J`,
+`--flat-playlist`, `-s`, `--get-title/id/duration`) fetch one page (20) so
+the listing is useful; an explicit count (`ytsearch5:`, `scsearch5:`,
+`…all:`) is honoured everywhere.
 `-s` on a search lists the flat entries instead of downloading (for
 plain video URLs `-s` still simulates the download).
 
@@ -214,7 +234,8 @@ plain video URLs `-s` still simulates the download).
 `-N/--concurrent-fragments`, `--ffmpeg-location`, `-a/--batch-file`,
 `--get-title/--get-id/--get-duration`, `--youtube-client`, `--po-token`,
 `--default-search`, `--flat-playlist` (search inputs; accepted no-op for
-plain video URLs), search prefixes `ytsearch[N|all]:`, `ytmsearch[N|all]:`
+plain video URLs), search prefixes `ytsearch[N|all]:`, `ytmsearch[N|all]:`,
+`scsearch[N|all]:`
 (SABR attestation), `--pot-provider-url` (bgutil-compatible POT provider;
 fresh token minted when SABR attestation becomes pending), `--proxy`,
 `--cookies` (accepted, not yet applied), `--verbose`, `-q/--quiet`,
@@ -236,11 +257,14 @@ src/
                            WEB_EMBEDDED/ANDROID/ANDROID_VR/IOS/WEB), tv-config +
                            signatureTimestamp bootstrap, multi-client fallback,
                            metadata + format parsing, canonical redirects
+    soundcloud.rs          SoundCloud track + search extractor: hydration/API
+                           JSON parsing, apiClient id + track_authorization,
+                           transcoding resolution, paginated track search
     hls.rs                 HLS master-playlist parsing, format synthesis,
                            segment downloading (m3u8_native fallback)
     search.rs              InnerTube search (WEB / WEB_REMIX + Songs
                            filter), continuation pagination, flat-entry
-                           parsing, ytsearch/ytmsearch/results-URL inputs
+                           parsing, ytsearch/ytmsearch/scsearch/results URLs
     format_selector.rs     best/bestaudio/bestvideo, +, /, [filters]
     types.rs               VideoInfo / Format (yt-dlp info-dict shaped JSON)
   player/                  ── pure-Rust player-JS handling (no JS engine) ──

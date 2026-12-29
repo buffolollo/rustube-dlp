@@ -297,10 +297,226 @@ fn default_filename(info: &VideoInfo, ext: &str) -> String {
     crate::template::expand(crate::template::default_template(), &clone, false)
 }
 
+fn sc_format_json(f: &Format, best_abr: Option<f64>) -> Value {
+    let abr = f.abr.or(f.tbr).unwrap_or(0.0);
+    let is_best = best_abr.map(|b| (abr - b).abs() < 0.001).unwrap_or(false);
+    json!({
+        "format_id": f.format_id,
+        "url": opt_str(&f.url),
+        "ext": f.ext,
+        "acodec": f.acodec,
+        "vcodec": "none",
+        "abr": num(abr),
+        "protocol": f.protocol,
+        "container": format!("{}_dash", f.ext),
+        "quality": if is_best { 0 } else { -1 },
+        "format_note": Value::Null,
+        "preference": Value::Null,
+        "audio_ext": f.ext,
+        "video_ext": "none",
+        "vbr": 0,
+        "tbr": num(abr),
+        "resolution": "audio only",
+        "aspect_ratio": Value::Null,
+        "filesize_approx": opt_u64(f.filesize_approx.or(f.filesize).or(f.content_length)),
+        "http_headers": http_headers(),
+        "format": format!("{} - audio only", f.format_id),
+    })
+}
+
+fn sc_merged_json(requested: &[Format], filename: &str, best_abr: Option<f64>) -> Value {
+    let Some(v) = requested.first() else { return Value::Null };
+    let mut out = match sc_format_json(v, best_abr) {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    for k in ["format_note", "preference", "aspect_ratio"] {
+        out.remove(k);
+    }
+    set(&mut out, "_filename", json!(filename));
+    set(&mut out, "filename", json!(filename));
+    set(&mut out, "__write_download_archive", json!(false));
+    Value::Object(out)
+}
+
+fn soundcloud_video_json(info: &VideoInfo, single: bool, original_url: &str, requested: &[Format]) -> Value {
+    let mut map = Map::new();
+    let best_abr = info
+        .formats
+        .iter()
+        .filter_map(|f| f.abr.or(f.tbr))
+        .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
+    let uploader = info.uploader.clone();
+    let artist = info.artist.clone().or_else(|| uploader.clone());
+    let title = info.title.clone();
+
+    let put = |m: &mut Map<String, Value>, k: &str, v: Value| {
+        m.insert(k.to_string(), v);
+    };
+    put(&mut map, "uploader", opt_str(&uploader));
+    put(&mut map, "uploader_id", opt_str(&info.uploader_id));
+    put(&mut map, "uploader_url", opt_str(&info.uploader_url));
+    put(&mut map, "timestamp", opt_i64(info.timestamp));
+    put(&mut map, "title", json!(title));
+    put(&mut map, "track", json!(title));
+    put(&mut map, "description", opt_str(&info.description));
+    let dur = info
+        .duration_ms
+        .map(|ms| num(ms as f64 / 1000.0))
+        .or_else(|| info.duration.map(|d| num(d as f64)))
+        .unwrap_or(Value::Null);
+    put(&mut map, "duration", dur);
+    put(&mut map, "webpage_url", opt_str(&info.webpage_url));
+    put(&mut map, "license", opt_str(&info.license));
+    put(&mut map, "view_count", opt_i64(info.view_count));
+    put(&mut map, "like_count", opt_i64(info.like_count));
+    put(&mut map, "comment_count", opt_i64(info.comment_count));
+    put(&mut map, "repost_count", opt_i64(info.repost_count));
+    if let Some(ts) = info.release_timestamp {
+        put(&mut map, "release_timestamp", json!(ts));
+        put(
+            &mut map,
+            "release_date",
+            json!(crate::extractor::soundcloud::format_date_ymd(ts)),
+        );
+    }
+    if let Some(ts) = info.modified_timestamp {
+        put(&mut map, "modified_timestamp", json!(ts));
+    }
+    put(&mut map, "genres", json!(info.categories));
+    put(&mut map, "artists", match &artist {
+        Some(u) => json!([u]),
+        None => json!([]),
+    });
+    put(&mut map, "id", json!(info.id));
+    put(&mut map, "thumbnails", Value::Array(info.thumbnails.clone()));
+    put(
+        &mut map,
+        "formats",
+        Value::Array(
+            info.formats
+                .iter()
+                .map(|f| sc_format_json(f, best_abr))
+                .collect(),
+        ),
+    );
+    put(&mut map, "original_url", json!(original_url.split(['?', '#']).next().unwrap_or(original_url)));
+    let webpage = info.webpage_url.clone().unwrap_or_default();
+    let (basename, domain) = match webpage.split_once("://") {
+        Some((_, rest)) => {
+            let host = rest.split('/').next().unwrap_or("");
+            let domain = host.strip_prefix("www.").unwrap_or(host).to_string();
+            let path = rest.splitn(2, '/').nth(1).unwrap_or("");
+            let base = path.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+            (base, domain)
+        }
+        None => (String::new(), String::new()),
+    };
+    put(&mut map, "webpage_url_basename", json!(basename));
+    put(&mut map, "webpage_url_domain", json!(domain));
+    put(&mut map, "extractor", json!("soundcloud"));
+    put(&mut map, "extractor_key", json!("Soundcloud"));
+    put(&mut map, "playlist", Value::Null);
+    put(&mut map, "playlist_index", Value::Null);
+    put(&mut map, "thumbnail", opt_str(&info.thumbnail));
+    put(&mut map, "display_id", json!(info.id));
+    put(&mut map, "fulltitle", json!(title));
+    put(
+        &mut map,
+        "duration_string",
+        info.duration.map(|d| json!(duration_string(d))).unwrap_or(Value::Null),
+    );
+    put(&mut map, "upload_date", opt_str(&info.upload_date));
+    if let Some(ts) = info.modified_timestamp {
+        put(
+            &mut map,
+            "modified_date",
+            json!(crate::extractor::soundcloud::format_date_ymd(ts)),
+        );
+    }
+    put(
+        &mut map,
+        "release_year",
+        info.release_timestamp
+            .map(|ts| json!(crate::extractor::soundcloud::year_utc(ts)))
+            .unwrap_or(Value::Null),
+    );
+    put(&mut map, "artist", opt_str(&artist));
+    put(
+        &mut map,
+        "genre",
+        info.categories
+            .first()
+            .map(|g| json!(g))
+            .unwrap_or(Value::Null),
+    );
+    put(&mut map, "requested_subtitles", Value::Null);
+    put(&mut map, "_has_drm", Value::Null);
+    put(&mut map, "epoch", json!(now_secs()));
+
+    // Selected-format fields at top level (yt-dlp mirrors formats[0]'s key set).
+    let selected = requested.first().or_else(|| info.formats.last());
+    let mut filename = default_filename(info, &info.ext);
+    if let Some(f) = selected {
+        if let Value::Object(fm) = sc_format_json(f, best_abr) {
+            for (k, v) in fm {
+                map.insert(k, v);
+            }
+        }
+        let ext = if requested.is_empty() { info.ext.as_str() } else { f.ext.as_str() };
+        filename = default_filename(info, ext);
+    }
+    put(&mut map, "tags", json!(info.tags));
+    if info.tags.is_empty() {
+        map.remove("tags");
+    }
+
+    put(&mut map, "_type", json!("video"));
+    put(
+        &mut map,
+        "_version",
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "current_git_head": Value::Null,
+            "release_git_head": Value::Null,
+            "repository": "yt-dlp/yt-dlp",
+        }),
+    );
+    if single {
+        map.remove("filename");
+        map.remove("_filename");
+        let req: Vec<Format> = if !requested.is_empty() {
+            requested.to_vec()
+        } else if let Some(f) = info.formats.last() {
+            vec![f.clone()]
+        } else {
+            Vec::new()
+        };
+        put(
+            &mut map,
+            "requested_downloads",
+            if req.is_empty() {
+                Value::Null
+            } else {
+                json!([sc_merged_json(&req, &filename, best_abr)])
+            },
+        );
+    } else {
+        put(&mut map, "filename", json!(filename));
+        put(&mut map, "_filename", json!(filename));
+        map.remove("requested_downloads");
+    }
+
+    Value::Object(map)
+}
+
 /// Build the yt-dlp-shaped info dict for `-j` (single=false) or `-J`
 /// (single=true). `requested` is the default-selected format list
 /// (1 entry, or [video, audio] for a merged selection).
 pub fn video_json(info: &VideoInfo, single: bool, original_url: &str, requested: &[Format]) -> Value {
+    if info.extractor.eq_ignore_ascii_case("soundcloud") {
+        return soundcloud_video_json(info, single, original_url, requested);
+    }
     let base = serde_json::to_value(info).unwrap_or(Value::Null);
     let mut map = match base {
         Value::Object(m) => m,
@@ -620,6 +836,69 @@ mod tests {
         assert_eq!(rd["format_id"], json!("137+140"));
         assert_eq!(rd["requested_formats"].as_array().unwrap().len(), 2);
         assert_eq!(rd["format_note"], json!("1080p+medium"));
+    }
+
+    #[test]
+    fn soundcloud_video_json_variants() {
+        let f = Format {
+            format_id: "hls_aac_160k".into(),
+            ext: "m4a".into(),
+            url: Some("https://example/playlist.m3u8".into()),
+            protocol: "m3u8_native".into(),
+            vcodec: "none".into(),
+            acodec: "mp4a.40.2".into(),
+            abr: Some(160.0),
+            tbr: Some(160.0),
+            filesize_approx: Some(4480140),
+            ..Default::default()
+        };
+        let info = VideoInfo {
+            id: "1169959861".into(),
+            title: "ALL U WANT FOR CHRISTMAS 3 [2021 edition]".into(),
+            ext: "m4a".into(),
+            uploader: Some("Explorers of the Internet".into()),
+            uploader_id: Some("162401981".into()),
+            uploader_url: Some("https://soundcloud.com/explorersoftheinternet".into()),
+            duration: Some(224),
+            duration_ms: Some(224007),
+            timestamp: Some(1638376765),
+            upload_date: Some("20211201".into()),
+            modified_timestamp: Some(1738432964),
+            view_count: Some(314649),
+            like_count: Some(11417),
+            comment_count: Some(1052),
+            repost_count: Some(834),
+            license: Some("all-rights-reserved".into()),
+            categories: vec!["Comedy".into()],
+            tags: vec!["EOTI".into()],
+            thumbnail: Some("https://i1.sndcdn.com/artworks-x-original.jpg".into()),
+            webpage_url: Some("https://soundcloud.com/explorersoftheinternet/christmas2021".into()),
+            extractor: "soundcloud".into(),
+            formats: vec![f.clone()],
+            ..Default::default()
+        };
+        let req = vec![f];
+        let orig = "https://soundcloud.com/explorersoftheinternet/christmas2021?si=x&utm_source=y";
+        let jdoc = video_json(&info, false, orig, &req);
+        assert_eq!(jdoc["extractor"], json!("soundcloud"));
+        assert_eq!(jdoc["extractor_key"], json!("Soundcloud"));
+        assert_eq!(jdoc["original_url"], json!("https://soundcloud.com/explorersoftheinternet/christmas2021"));
+        assert_eq!(jdoc["duration"], json!(224.007));
+        assert_eq!(jdoc["duration_string"], json!("3:44"));
+        assert_eq!(jdoc["format_id"], json!("hls_aac_160k"));
+        assert_eq!(jdoc["quality"], json!(0));
+        assert_eq!(jdoc["filesize_approx"], json!(4480140));
+        assert!(jdoc["filename"].as_str().unwrap().ends_with(".m4a"));
+        assert!(jdoc.get("requested_downloads").is_none());
+
+        let sdoc = video_json(&info, true, orig, &req);
+        assert!(sdoc.get("filename").is_none());
+        let rd = &sdoc["requested_downloads"][0];
+        assert_eq!(rd["format_id"], json!("hls_aac_160k"));
+        assert_eq!(rd["__write_download_archive"], json!(false));
+        assert!(rd.get("format_note").is_none());
+        assert!(rd.get("preference").is_none());
+        assert!(rd.get("aspect_ratio").is_none());
     }
 
     #[test]

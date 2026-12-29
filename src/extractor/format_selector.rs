@@ -81,9 +81,15 @@ fn select_one(formats: &[Format], spec: &str) -> Result<Selected> {
     let pool: &[Format] = &pool_holder;
     let _ = &mut base;
     match base {
-        "best" => best_combined(pool, false).or_else(|| best_video(pool, false)).map(Selected::Single)
+        "best" => best_combined(pool, false)
+            .or_else(|| best_video(pool, false))
+            .or_else(|| best_audio(pool, false))
+            .map(Selected::Single)
             .ok_or_else(|| anyhow::anyhow!("no format matches '{}'", spec)),
-        "worst" => best_combined(pool, true).or_else(|| best_video(pool, true)).map(Selected::Single)
+        "worst" => best_combined(pool, true)
+            .or_else(|| best_video(pool, true))
+            .or_else(|| best_audio(pool, true))
+            .map(Selected::Single)
             .ok_or_else(|| anyhow::anyhow!("no format matches '{}'", spec)),
         "bestvideo" => best_video(pool, false).map(Selected::Single)
             .ok_or_else(|| anyhow::anyhow!("no video format matches '{}'", spec)),
@@ -138,6 +144,18 @@ mod tests {
     fn f(id: &str, h: i64, vc: &str, ac: &str, abr: f64) -> Format {
         Format { format_id: id.into(), ext: if vc=="none" {"m4a"} else {"mp4"}.into(), vcodec: vc.into(), acodec: ac.into(), height: if vc=="none" {None} else {Some(h)}, width: if vc=="none" {None} else {Some(h*16/9)}, tbr: Some(1000.0), abr: if ac=="none" {None} else {Some(abr)}, fps: Some(30.0), ..Default::default() }
     }
+    #[test]
+    fn selects_audio_only_best() {
+        let fmts = vec![
+            f("hls_aac_96k", 0, "none", "mp4a.40.2", 96.0),
+            f("hls_aac_160k", 0, "none", "mp4a.40.2", 160.0),
+        ];
+        assert_eq!(select(&fmts, "best").unwrap().format_id(), "hls_aac_160k");
+        assert_eq!(select(&fmts, "bestvideo+bestaudio/best").unwrap().format_id(), "hls_aac_160k");
+        assert_eq!(select(&fmts, "bestaudio/best").unwrap().format_id(), "hls_aac_160k");
+        assert_eq!(select(&fmts, "worst").unwrap().format_id(), "hls_aac_96k");
+    }
+
     #[test]
     fn selects() {
         let fmts = vec![

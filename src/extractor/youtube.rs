@@ -426,6 +426,7 @@ fn parse_formats(v: &Value) -> Vec<Format> {
                 asr: f.get("audioSampleRate").and_then(|x| x.as_i64())
                     .or_else(|| f.get("audioSampleRate").and_then(|x| x.as_str()).and_then(|s| s.parse().ok())),
                 filesize: f.get("contentLength").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+                filesize_approx: None,
                 dynamic_range: f.get("dynamicRange").and_then(|x| x.as_str()).map(|s| s.to_string()),
                 audio_channels: String::new(),
                 language: None,
@@ -648,7 +649,7 @@ async fn extract_inner(http: &Client, video_id: &str, is_music: bool, opts: &Ext
                         width: r.width, height: r.height,
                         fps: None, vcodec, acodec,
                         tbr: if r.bandwidth > 0 { Some(r.bandwidth as f64 / 1000.0) } else { None },
-                        abr: None, asr: None, filesize: None, dynamic_range: None,
+                        abr: None, asr: None, filesize: None, filesize_approx: None, dynamic_range: None,
                         audio_channels: String::new(), language: None,
                         mime_type: String::new(), quality_label: None,
                         signature_cipher: None, content_length: None,

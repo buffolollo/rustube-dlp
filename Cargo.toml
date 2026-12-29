@@ -2,7 +2,7 @@
 name = "rustube-dlp"
 version = "0.1.5"
 edition = "2024"
-description = "Native yt-dlp in pure Rust — YouTube / YouTube Music only, no Python, no JavaScript runtime"
+description = "Native yt-dlp in pure Rust — YouTube / YouTube Music / SoundCloud, no Python, no JavaScript runtime"
 license = "Unlicense"
 
 [lib]

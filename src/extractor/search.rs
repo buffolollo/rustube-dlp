@@ -1,13 +1,16 @@
-//! Search over YouTube (`ytsearch:`) and YouTube Music (`ytmsearch:`)
-//! via the InnerTube `youtubei/v1/search` endpoint — no JS, no scraping.
+//! Search over YouTube (`ytsearch:`), YouTube Music (`ytmsearch:`) via the
+//! InnerTube `youtubei/v1/search` endpoint, and SoundCloud (`scsearch:`)
+//! via api-v2.soundcloud.com/search — no JS, no scraping.
 //!
 //! Syntax (yt-dlp compatible superset):
 //! - `ytsearch:<query>` / `ytsearch<N>:<query>` / `ytsearchall:<query>`
 //! - `ytmsearch:<query>` / `ytmsearch<N>:<query>` / `ytmsearchall:<query>`
 //!   (plus `ytmusicsearch` aliases). `ytmsearch` is the historical yt-dlp
 //!   prefix (dropped upstream in newer yt-dlp, still recognised here).
+//! - `scsearch:<query>` / `scsearch<N>:<query>` / `scsearchall:<query>`
+//!   (plus `soundcloudsearch` aliases).
 //! - Search-results URLs: `youtube.com/results?search_query=...`,
-//!   `music.youtube.com/search?q=...`
+//!   `music.youtube.com/search?q=...`, `soundcloud.com/search?q=...`
 //! - Bare words via `--default-search` (see `classify_inputs`).
 //!
 //! Counts: a plain prefix means "1 result" when downloading, but listing
@@ -36,6 +39,7 @@ pub const LISTING_PAGE: usize = 20;
 pub enum SearchKind {
     Youtube,
     Music,
+    Soundcloud,
 }
 
 impl SearchKind {
@@ -43,6 +47,7 @@ impl SearchKind {
         match self {
             SearchKind::Youtube => "youtube:search",
             SearchKind::Music => "youtube:music:search",
+            SearchKind::Soundcloud => "soundcloud:search",
         }
     }
     /// Playlist id / prefix used in -J output (stable, yt-dlp flavoured).
@@ -50,22 +55,30 @@ impl SearchKind {
         match self {
             SearchKind::Youtube => "ytsearch",
             SearchKind::Music => "ytmsearch",
+            SearchKind::Soundcloud => "scsearch",
         }
     }
     pub fn host(&self) -> &'static str {
         match self {
             SearchKind::Youtube => "www.youtube.com",
             SearchKind::Music => "music.youtube.com",
+            SearchKind::Soundcloud => "soundcloud.com",
         }
     }
     pub fn watch_url(&self, video_id: &str) -> String {
-        format!("https://{}/watch?v={}", self.host(), video_id)
+        match self {
+            SearchKind::Soundcloud => {
+                format!("https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A{}", video_id)
+            }
+            _ => format!("https://{}/watch?v={}", self.host(), video_id),
+        }
     }
     pub fn results_url(&self, query: &str) -> String {
         let enc: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         match self {
             SearchKind::Youtube => format!("https://www.youtube.com/results?search_query={}", enc),
             SearchKind::Music => format!("https://music.youtube.com/search?q={}", enc),
+            SearchKind::Soundcloud => format!("https://soundcloud.com/search?q={}", enc),
         }
     }
 }
@@ -125,6 +138,34 @@ pub struct SearchEntry {
     pub thumbnail: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub thumbnails: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_timestamp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_timestamp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub like_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repost_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formats: Option<Value>,
+    #[serde(rename = "__x_forwarded_for_ip", skip_serializing_if = "Option::is_none")]
+    pub x_forwarded_for_ip: Option<Value>,
     pub url: String,
     pub webpage_url: String,
     pub extractor: String,
@@ -151,10 +192,21 @@ impl SearchEntry {
             self.uploader_url = Some(u);
         }
     }
+
+    /// URL to feed back into the extractor when expanding a search hit for
+    /// download. SoundCloud flat entries keep yt-dlp's API `url` while
+    /// `webpage_url` is the human track permalink our extractor fetches.
+    pub fn download_url(&self) -> String {
+        if self.extractor.starts_with("soundcloud") {
+            self.webpage_url.clone()
+        } else {
+            self.url.clone()
+        }
+    }
 }
 
 impl SearchEntry {
-    fn new(kind: SearchKind, id: String, title: String) -> Self {
+    pub(crate) fn new(kind: SearchKind, id: String, title: String) -> Self {
         let url = kind.watch_url(&id);
         SearchEntry {
             typ: "url".into(),
@@ -168,10 +220,27 @@ impl SearchEntry {
             view_count: None,
             thumbnail: None,
             thumbnails: Vec::new(),
+            tags: Vec::new(),
+            genres: Vec::new(),
+            artists: Vec::new(),
+            track: None,
+            description: None,
+            timestamp: None,
+            modified_timestamp: None,
+            release_timestamp: None,
+            license: None,
+            like_count: None,
+            comment_count: None,
+            repost_count: None,
+            formats: None,
+            x_forwarded_for_ip: None,
             url: url.clone(),
             webpage_url: url,
             extractor: kind.extractor().into(),
-            ie_key: "Youtube".into(),
+            ie_key: match kind {
+                SearchKind::Soundcloud => "Soundcloud".into(),
+                _ => "Youtube".into(),
+            },
             channel_url: None,
             uploader_url: None,
             is_music: matches!(kind, SearchKind::Music),
@@ -183,13 +252,18 @@ impl SearchEntry {
 // Prefix / results-URL parsing
 // ---------------------------------------------------------------------------
 
-/// Parse `ytsearch[N|all]:q` / `ytmsearch…:q` / `ytmusicsearch…:q`.
+/// Parse `ytsearch[N|all]:q` / `ytmsearch…:q` / `ytmusicsearch…:q` /
+/// `scsearch[N|all]:q` / `soundcloudsearch…:q`.
 /// Returns None when `input` does not start with a search prefix.
 pub fn parse_search_prefix(input: &str) -> Option<SearchRequest> {
     let s = input.trim();
     let lower = s.to_lowercase();
     // Longest names first so `ytsearchall` wins over `ytsearch`.
     const NAMES: &[(&str, SearchKind, bool)] = &[
+        ("soundcloudsearchall", SearchKind::Soundcloud, true),
+        ("soundcloudsearch", SearchKind::Soundcloud, false),
+        ("scsearchall", SearchKind::Soundcloud, true),
+        ("scsearch", SearchKind::Soundcloud, false),
         ("ytmusicsearchall", SearchKind::Music, true),
         ("ytmusicsearch", SearchKind::Music, false),
         ("ytmsearchall", SearchKind::Music, true),
@@ -200,7 +274,8 @@ pub fn parse_search_prefix(input: &str) -> Option<SearchRequest> {
     for (name, kind, all) in NAMES {
         let Some(rest) = lower.strip_prefix(name) else { continue };
         if *all {
-            let q = rest.strip_prefix(':')?;
+            rest.strip_prefix(':')?;
+            let q = &s[name.len() + 1..];
             return Some(SearchRequest {
                 kind: *kind,
                 query: q.trim().to_string(),
@@ -234,6 +309,24 @@ pub fn parse_search_prefix(input: &str) -> Option<SearchRequest> {
 pub fn parse_search_url(input: &str) -> Option<SearchRequest> {
     let url = url::Url::parse(input.trim()).ok()?;
     let host = url.host_str()?.to_ascii_lowercase();
+    let is_soundcloud_host = host == "soundcloud.com" || host.ends_with(".soundcloud.com");
+    if is_soundcloud_host {
+        if !url.path().starts_with("/search") {
+            return None;
+        }
+        let q = url
+            .query_pairs()
+            .find(|(k, _)| k == "q")
+            .map(|(_, v)| v.into_owned())?;
+        if q.trim().is_empty() {
+            return None;
+        }
+        return Some(SearchRequest {
+            kind: SearchKind::Soundcloud,
+            query: q,
+            count: SearchCount::Implicit,
+        });
+    }
     let is_music_host = host.contains("music.");
     let is_yt_host = host.contains("youtube.") || host == "youtu.be";
     if !is_yt_host && !is_music_host {
@@ -273,6 +366,9 @@ fn is_video_token(input: &str) -> bool {
         // (see classify_inputs) does this matter.
         return true;
     }
+    if crate::extractor::soundcloud::is_soundcloud_url(input) {
+        return parse_search_url(input).is_none();
+    }
     crate::extractor::parse_video_id(input).is_ok()
         && (input.contains('.') || input.contains('/'))
 }
@@ -308,6 +404,10 @@ const DEFAULT_SEARCH_VALUES: &[&str] = &[
     "ytmsearchall",
     "ytmusicsearch",
     "ytmusicsearchall",
+    "scsearch",
+    "scsearchall",
+    "soundcloudsearch",
+    "soundcloudsearchall",
 ];
 
 fn bare_default(default_search: &str) -> Option<(SearchKind, SearchCount)> {
@@ -316,6 +416,8 @@ fn bare_default(default_search: &str) -> Option<(SearchKind, SearchCount)> {
         "ytsearchall" => Some((SearchKind::Youtube, SearchCount::All)),
         "ytmsearch" | "ytmusicsearch" => Some((SearchKind::Music, SearchCount::Implicit)),
         "ytmsearchall" | "ytmusicsearchall" => Some((SearchKind::Music, SearchCount::All)),
+        "scsearch" | "soundcloudsearch" => Some((SearchKind::Soundcloud, SearchCount::Implicit)),
+        "scsearchall" | "soundcloudsearchall" => Some((SearchKind::Soundcloud, SearchCount::All)),
         _ => None, // auto / auto_warning / fixup_error / error
     }
 }
@@ -501,6 +603,7 @@ async fn search_with(
     let origin = match kind {
         SearchKind::Youtube => "https://www.youtube.com",
         SearchKind::Music => "https://music.youtube.com",
+        SearchKind::Soundcloud => "https://soundcloud.com",
     };
     let ctx = search_context(client);
     let mut out: Vec<SearchEntry> = Vec::new();
@@ -568,6 +671,9 @@ pub async fn search(
     if query.trim().is_empty() {
         anyhow::bail!("empty search query");
     }
+    if matches!(kind, SearchKind::Soundcloud) {
+        return crate::extractor::soundcloud::search(http, query, want, verbose, sink).await;
+    }
     let mut attempts: Vec<(InnertubeClient, Option<&str>)> = Vec::new();
     match kind {
         SearchKind::Youtube => {
@@ -586,6 +692,7 @@ pub async fn search(
                 attempts.push((c, None));
             }
         }
+        SearchKind::Soundcloud => {}
     }
     if attempts.is_empty() {
         anyhow::bail!("no InnerTube client available for search");
@@ -1161,6 +1268,23 @@ mod tests {
         let r = parse_search_prefix("ytmusicsearchall:x").unwrap();
         assert_eq!((r.kind, r.count), (SearchKind::Music, SearchCount::All));
 
+        let r = parse_search_prefix("scsearch:Christmas Tune").unwrap();
+        assert_eq!(r.kind, SearchKind::Soundcloud);
+        assert_eq!(r.query, "Christmas Tune");
+        assert_eq!(r.count, SearchCount::Implicit);
+
+        let r = parse_search_prefix("scsearch5:lofi").unwrap();
+        assert_eq!((r.kind, r.count), (SearchKind::Soundcloud, SearchCount::Exact(5)));
+
+        let r = parse_search_prefix("scsearchall:lofi").unwrap();
+        assert_eq!((r.kind, r.count), (SearchKind::Soundcloud, SearchCount::All));
+
+        let r = parse_search_prefix("SCSearch0:lofi").unwrap();
+        assert_eq!((r.kind, r.count), (SearchKind::Soundcloud, SearchCount::All));
+
+        let r = parse_search_prefix("soundcloudsearch2:lofi").unwrap();
+        assert_eq!((r.kind, r.count), (SearchKind::Soundcloud, SearchCount::Exact(2)));
+
         assert!(parse_search_prefix("https://www.youtube.com/watch?v=x").is_none());
         assert!(parse_search_prefix("ytsearch").is_none());
         assert!(parse_search_prefix("ytsearchfoo:bar").is_none());
@@ -1172,6 +1296,9 @@ mod tests {
         assert_eq!((r.kind, r.query.as_str()), (SearchKind::Youtube, "shape of you"));
         let r = parse_search_url("https://music.youtube.com/search?q=Hot+N+Cold&sp=EgWKAQII").unwrap();
         assert_eq!((r.kind, r.query.as_str()), (SearchKind::Music, "Hot N Cold"));
+        let r = parse_search_url("https://soundcloud.com/search?q=Christmas+Tune").unwrap();
+        assert_eq!((r.kind, r.query.as_str()), (SearchKind::Soundcloud, "Christmas Tune"));
+        assert!(parse_search_url("https://soundcloud.com/explorersoftheinternet/christmas2021").is_none());
         assert!(parse_search_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").is_none());
         assert!(parse_search_url("https://vimeo.com/results?search_query=x").is_none());
     }
@@ -1229,6 +1356,16 @@ mod tests {
         // Videos still classify as videos in every mode.
         let out = classify_inputs(&["https://youtu.be/dQw4w9WgXcQ".into()], "error").unwrap();
         assert!(matches!(&out.items[0], InputItem::Video(_)));
+        let out = classify_inputs(
+            &["https://soundcloud.com/explorersoftheinternet/christmas2021?si=x".into()],
+            "error",
+        )
+        .unwrap();
+        assert!(matches!(&out.items[0], InputItem::Video(_)));
+        let out = classify_inputs(&["https://soundcloud.com/search?q=test".into()], "error").unwrap();
+        assert!(matches!(&out.items[0], InputItem::Search(r) if r.kind == SearchKind::Soundcloud));
+        let out = classify_inputs(&["hot".into(), "n".into(), "cold".into()], "scsearch").unwrap();
+        assert!(matches!(&out.items[0], InputItem::Search(r) if r.kind == SearchKind::Soundcloud && r.query == "hot n cold"));
     }
 
     #[test]

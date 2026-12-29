@@ -175,7 +175,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
         }
     }
     if urls.is_empty() {
-        anyhow::bail!("no URL or search query given. Usage: rustube-dlp [OPTIONS] URL... | ytsearch:<query> | ytmsearch:<query>  (try --help)");
+        anyhow::bail!("no URL or search query given. Usage: rustube-dlp [OPTIONS] URL... | ytsearch:<query> | ytmsearch:<query> | scsearch:<query>  (try --help)");
     }
 
     let proxy_opt = cli.proxy.as_deref();
@@ -190,7 +190,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
     if cli.default_search.trim().eq_ignore_ascii_case("auto_warning") && !cli.no_warnings {
         if let Some(q) = &classified.guessed_query {
             out.stderr_ln(&format!(
-                "WARNING: '{}' is not a URL; assuming it is a search query (--default-search auto_warning). Prefix with ytsearch:/ytmsearch: to be explicit.",
+                "WARNING: '{}' is not a URL; assuming it is a search query (--default-search auto_warning). Prefix with ytsearch:/ytmsearch:/scsearch: to be explicit.",
                 q
             ));
         }
@@ -217,7 +217,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
                     print_search_listing(&cli, &req, &entries, &out)?;
                 } else {
                     for e in &entries {
-                        expanded_urls.push(e.url.clone());
+                        expanded_urls.push(e.download_url());
                     }
                 }
             }
@@ -233,39 +233,58 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
         ]);
 
     for url in &urls {
-        let (video_id, is_music) = extractor::parse_video_id(url)
-            .with_context(|| format!("parsing URL '{}'", url))?;
-        let opts = extractor::youtube::ExtractOpts {
-            verbose: cli.verbose,
-            client_names: client_names.clone(),
-            po_token: cli.po_token.clone(),
-            proxy: cli.proxy.clone(),
-            cache_dir: cache_dir.clone(),
-            no_cache_dir: cli.no_cache_dir,
-            out: out.clone(),
+        let is_soundcloud = extractor::soundcloud::is_soundcloud_url(url);
+        let (mut info, mut used_client, video_id, is_music, yt_opts) = if is_soundcloud {
+            let info = extractor::soundcloud::extract(&http, url)
+                .await
+                .with_context(|| format!("extracting SoundCloud URL '{}'", url))?;
+            if cli.verbose && !cli.quiet {
+                out.stderr_ln(&format!(
+                    "[soundcloud] {}: {} formats",
+                    info.id,
+                    info.formats.len()
+                ));
+            }
+            let vid = info.id.clone();
+            (info, "soundcloud".to_string(), vid, false, None)
+        } else {
+            let (video_id, is_music) = extractor::parse_video_id(url)
+                .with_context(|| format!("parsing URL '{}'", url))?;
+            let opts = extractor::youtube::ExtractOpts {
+                verbose: cli.verbose,
+                client_names: client_names.clone(),
+                po_token: cli.po_token.clone(),
+                proxy: cli.proxy.clone(),
+                cache_dir: cache_dir.clone(),
+                no_cache_dir: cli.no_cache_dir,
+                out: out.clone(),
+            };
+            let (info, used_client, _js_url) = extractor::youtube::extract(&http, &video_id, is_music, &opts).await
+                .with_context(|| format!("extracting {}", video_id))?;
+            if cli.verbose && !cli.quiet {
+                out.stderr_ln(&format!("[youtube] {} via {}: {} formats", video_id, used_client, info.formats.len()));
+            }
+            (info, used_client, video_id, is_music, Some(opts))
         };
-        let (mut info, mut used_client, _js_url) = extractor::youtube::extract(&http, &video_id, is_music, &opts).await
-            .with_context(|| format!("extracting {}", video_id))?;
-        if cli.verbose && !cli.quiet {
-            out.stderr_ln(&format!("[youtube] {} via {}: {} formats", video_id, used_client, info.formats.len()));
-        }
         // VisionOS tokens are uncapped; other clients may be server-capped.
         // VisionOS occasionally fails transiently (bot checks) — retry extraction
         // a couple of times before accepting a fallback client's tokens.
-        if !matches!(used_client.as_str(), "visionos" | "ios_producer") && client_names.iter().any(|c| c == "visionos") {
-            for _ in 0..2 {
-                extractor::youtube::invalidate_tv_cache(proxy_opt, None);
-                runtime::invalidate_http_session(proxy_opt, http_gen);
-                if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt, cli.cookies.as_deref()) {
-                    http = fresh_http;
-                    http_gen = fresh_gen;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-                if let Ok((info2, used2, _)) = extractor::youtube::extract(&http, &video_id, is_music, &opts).await {
-                    if matches!(used2.as_str(), "visionos" | "ios_producer") {
-                        info = info2;
-                        used_client = used2;
-                        break;
+        if !is_soundcloud && !matches!(used_client.as_str(), "visionos" | "ios_producer") && client_names.iter().any(|c| c == "visionos") {
+            if let Some(opts) = yt_opts.as_ref() {
+                for _ in 0..2 {
+                    extractor::youtube::invalidate_tv_cache(proxy_opt, None);
+                    runtime::invalidate_http_session(proxy_opt, http_gen);
+                    if let Ok((fresh_http, fresh_gen)) = runtime::get_http_client(proxy_opt, cli.cookies.as_deref()) {
+                        http = fresh_http;
+                        http_gen = fresh_gen;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    if let Ok((info2, used2, _)) = extractor::youtube::extract(&http, &video_id, is_music, opts).await {
+                        if matches!(used2.as_str(), "visionos" | "ios_producer") {
+                            info = info2;
+                            used_client = used2;
+                            break;
+                        }
                     }
                 }
             }
@@ -346,7 +365,10 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
                     if any_sabr {
                         let manifest = match &info.hls_manifest_url {
                             Some(m) => Some(m.clone()),
-                            None => extractor::youtube::find_hls_manifest(&http, &video_id, &opts).await,
+                            None => match yt_opts.as_ref() {
+                                Some(opts) => extractor::youtube::find_hls_manifest(&http, &video_id, opts).await,
+                                None => None,
+                            },
                         };
                         if let Some(m) = manifest {
                             if let Ok(rends) = extractor::hls::fetch_master(&http, &m).await {
@@ -386,7 +408,11 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
                     http_gen = fresh_gen;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-                match extractor::youtube::extract(&http, &video_id, is_music, &opts).await {
+                let Some(opts) = yt_opts.as_ref() else {
+                    for u in urls { out.stdout_ln(&u); }
+                    break;
+                };
+                match extractor::youtube::extract(&http, &video_id, is_music, opts).await {
                     Ok((info2, _u2, _)) => { info = info2; }
                     Err(_) => { for u in urls { out.stdout_ln(&u); } break; }
                 }
@@ -690,7 +716,10 @@ async fn download_format(
                         }
                     }
                 }
-                return sabr_fetch(http, f, dest, cli, video_id, out).await;
+                if f.format_id.parse::<i64>().is_ok() {
+                    return sabr_fetch(http, f, dest, cli, video_id, out).await;
+                }
+                return Err(legacy_err);
             }
         }
     }
@@ -744,6 +773,7 @@ fn print_search_listing(
         let extractor_key = match req.kind {
             extractor::search::SearchKind::Youtube => "YoutubeSearch",
             extractor::search::SearchKind::Music => "YoutubeMusicSearch",
+            extractor::search::SearchKind::Soundcloud => "SoundcloudSearch",
         };
         let playlist = serde_json::json!({
             "_type": "playlist",
@@ -785,7 +815,7 @@ fn print_search_listing(
 }
 
 fn print_formats(info: &VideoInfo, out: &OutputSink) {
-    out.stdout_ln(&format!("[youtube] Available formats for {}:", info.id));
+    out.stdout_ln(&format!("[{}] Available formats for {}:", info.extractor, info.id));
     out.stdout_ln(&format!(
         "{:<10} {:<6} {:<28} {:<12} {:<14} {:<10} tbr",
         "ID", "EXT", "RESOLUTION", "FPS", "VCODEC", "ACODEC"

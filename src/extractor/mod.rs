@@ -1,6 +1,7 @@
 pub mod format_selector;
 pub mod hls;
 pub mod search;
+pub mod soundcloud;
 pub mod types;
 pub mod yt_compat;
 pub mod youtube;
@@ -31,7 +32,7 @@ pub fn parse_video_id(input: &str) -> Result<(String, bool)> {
     if let Some(cap) = re2.captures(s) {
         return Ok((cap[1].to_string(), s.to_lowercase().contains("music.")));
     }
-    anyhow::bail!("Unsupported URL (only youtube.com / music.youtube.com / youtu.be): {}", input)
+    anyhow::bail!("Unsupported URL (only youtube.com / music.youtube.com / youtu.be / soundcloud.com): {}", input)
 }
 
 #[cfg(test)]
