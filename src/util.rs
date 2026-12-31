@@ -18,7 +18,20 @@ pub fn sanitize_filename(s: &str, restrict: bool) -> String {
         }
     }
     let trimmed = out.trim().trim_matches('.');
-    if trimmed.is_empty() { "video".to_string() } else { trimmed.to_string() }
+    let mut s = if trimmed.is_empty() { "video".to_string() } else { trimmed.to_string() };
+    // Keep individual template fields well below filesystem NAME_MAX so a
+    // long Facebook title/post message plus " [id].ext" still fits.
+    const MAX_FIELD_BYTES: usize = 180;
+    if s.len() > MAX_FIELD_BYTES {
+        let mut end = MAX_FIELD_BYTES;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+        let t = s.trim().trim_matches('.').to_string();
+        s = if t.is_empty() { "video".to_string() } else { t };
+    }
+    s
 }
 
 pub fn human_bytes(n: u64) -> String {

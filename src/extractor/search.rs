@@ -369,6 +369,9 @@ fn is_video_token(input: &str) -> bool {
     if crate::extractor::soundcloud::is_soundcloud_url(input) {
         return parse_search_url(input).is_none();
     }
+    if crate::extractor::facebook::is_facebook_url(input) {
+        return true;
+    }
     crate::extractor::parse_video_id(input).is_ok()
         && (input.contains('.') || input.contains('/'))
 }

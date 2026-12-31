@@ -78,6 +78,8 @@ EXPECT=any    check search-youtube "ytsearch Hot N Cold" "ytsearch:Hot N Cold Ka
 EXPECT=any    check search-music "ytmsearch Shape of You" "ytmsearch:Shape of You Ed Sheeran" -f 140
 EXPECT=hls    check soundcloud "SoundCloud HLS track" "https://soundcloud.com/explorersoftheinternet/christmas2021" -f hls_aac_160k
 EXPECT=any    check search-soundcloud "scsearch Christmas Tune" "scsearch:christmas explorers of the internet" -f hls_aac_160k
+EXPECT=direct check facebook "Facebook watch video" "https://www.facebook.com/watch/?v=10153231379946729" -f hd
+EXPECT=direct check facebook-reel "Facebook reel HD" "https://www.facebook.com/reel/1535656380759655" -f hd
 
 # End-to-end download check (primary path): 140 audio must download playable.
 DL_NAME="download-e2e"; DL_CLASS="download"

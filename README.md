@@ -1,6 +1,6 @@
 # rustube-dlp
 
-A native **yt-dlp in pure Rust** — YouTube / YouTube Music / SoundCloud.
+A native **yt-dlp in pure Rust** — YouTube / YouTube Music / SoundCloud / Facebook.
 **No Python. No JavaScript runtime. No JS engine. No external interpreter processes.**
 
 The only external binary ever invoked is `ffmpeg`, and only for what yt-dlp
@@ -17,6 +17,7 @@ audio extraction/transcoding.
 | Audio extraction `-x` (mp3/m4a/opus/flac/wav/best) | ✅ live-verified (Music URL) |
 | YouTube Music URLs | ✅ same extractor |
 | SoundCloud track URLs + search (`scsearch:`) | ✅ live-verified; hydration/API extraction, HLS AAC (96k/160k) download, paginated search, `-F`/`-j`/`-J`/`-g`/`-x` |
+| Facebook public videos/reels/watch/posts (no search) | ✅ live-verified; crawler-UA embedded JSON, SD/HD progressive + DASH video/audio merge, `--cookies` for gated posts |
 | Search (`ytsearch:` / `ytmsearch:` + results/search URLs) | ✅ InnerTube search, paginated; `-j`/`-J`/`--flat-playlist`/list modes from flat entries |
 | Parallel ranged downloader (`-N`, default 8) | ✅ with per-chunk retry/resume |
 | Format selector (`/`, `+`, `[height<=720]` …) | ✅ subset, unit-tested |
@@ -169,6 +170,12 @@ rustube-dlp -j "https://soundcloud.com/explorersoftheinternet/christmas2021"
 rustube-dlp -x --audio-format mp3 "https://soundcloud.com/explorersoftheinternet/christmas2021"
 rustube-dlp "https://soundcloud.com/<user>/<track>"   # default selects best HLS AAC (160k)
 
+# Facebook public video / reel / watch / share / post URLs (no search)
+rustube-dlp -F "https://www.facebook.com/watch/?v=10153231379946729"
+rustube-dlp "https://www.facebook.com/reel/1535656380759655"
+rustube-dlp -x --audio-format mp3 "https://www.facebook.com/watch/?v=10153231379946729"
+rustube-dlp --cookies cookies.txt "https://www.facebook.com/<page>/posts/<id>"
+
 # output control
 rustube-dlp -o "%(uploader)s - %(title)s.%(ext)s" -P ~/Music "URL"   # -P accepts any dir you choose
 rustube-dlp -N 16 "URL"        # 16 parallel ranged chunks
@@ -180,7 +187,11 @@ Supported URL forms: `youtube.com/watch?v=`, `music.youtube.com/watch?v=`,
 SoundCloud track URLs (`soundcloud.com/<user>/<track>`, `www.`/`m.` hosts,
 `on.soundcloud.com` short links, private `/secret-token` paths, API track
 URLs; tracking query params such as `?si=`/`utm_*` are ignored), and
-SoundCloud search URLs (`soundcloud.com/search?q=...`).
+SoundCloud search URLs (`soundcloud.com/search?q=...`). Facebook public
+video URLs: `facebook.com/watch/?v=...`, `/reel/...`,
+`/<page>/videos/...`, `/share/v/...`, `/share/r/...`, `/posts/...`,
+`permalink.php`, `story.php`, `fb.watch/...`, mobile hosts (`m.`/`mbasic.`
+are normalized to `www.`). Facebook search is not supported.
 
 ### Search
 
@@ -260,6 +271,9 @@ src/
     soundcloud.rs          SoundCloud track + search extractor: hydration/API
                            JSON parsing, apiClient id + track_authorization,
                            transcoding resolution, paginated track search
+    facebook.rs            Facebook public video extractor: crawler UA page
+                           fetch, embedded JSON parsing, SD/HD progressive +
+                           DASH manifest parsing, watch/reel/post URL forms
     hls.rs                 HLS master-playlist parsing, format synthesis,
                            segment downloading (m3u8_native fallback)
     search.rs              InnerTube search (WEB / WEB_REMIX + Songs

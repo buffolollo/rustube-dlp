@@ -43,6 +43,8 @@ Covers every extraction path with a tiny, rate-limit-friendly set:
 | `shorts-form` | `/shorts/ycQgsMqnmhs` `-g -f 140` → 206 |
 | `search-youtube` | `ytsearch:Hot N Cold Katy Perry` `-g -f 140` → direct 206 or HLS (top hit playable) |
 | `search-music` | `ytmsearch:Shape of You Ed Sheeran` `-g -f 140` → direct 206 or HLS (top song playable) |
+| `soundcloud` / `search-soundcloud` | SoundCloud track URL / `scsearch:` top hit → HLS playlist URL |
+| `facebook` / `facebook-reel` | Facebook public watch video / Reel `-g -f hd` → direct fbcdn URL, 206 |
 | `download` | Hot N Cold `-x -f 140` downloads end-to-end, ffprobe-valid |
 | `tls-impersonation` | `Kiq9HDUkNxg` — **known-broken, warn-only** (LOGIN_REQUIRED for non-impersonated TLS; yt-dlp passes via curl_cffi) |
 

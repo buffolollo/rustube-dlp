@@ -1,12 +1,12 @@
 use clap::Parser;
 
-/// Native yt-dlp in pure Rust. YouTube / YouTube Music / SoundCloud (URLs).
+/// Native yt-dlp in pure Rust. YouTube / YouTube Music / SoundCloud / Facebook.
 /// No Python. No JavaScript runtime. No external JS engine.
 #[derive(Parser, Debug, Clone)]
-#[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music / SoundCloud)", long_about = None)]
+#[command(name = "rustube-dlp", version, about = "Native yt-dlp in pure Rust (YouTube / YouTube Music / SoundCloud / Facebook)", long_about = None)]
 pub struct Cli {
     /// URL or video ID(s) to download. YouTube / youtu.be / music.youtube.com / shorts,
-    /// or SoundCloud track URLs (soundcloud.com, on.soundcloud.com, api track URLs).
+    /// SoundCloud track/API URLs, or Facebook public video/reel/watch/share/post URLs.
     /// Search inputs also accepted: ytsearch:<q>, ytsearch<N>:<q>, ytsearchall:<q>,
     /// ytmsearch:<q> (YouTube Music), ytmsearch<N>:<q>, ytmsearchall:<q>,
     /// scsearch:<q> / scsearch<N>:<q> / scsearchall:<q> (SoundCloud),

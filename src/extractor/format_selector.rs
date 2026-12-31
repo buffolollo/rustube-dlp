@@ -59,7 +59,9 @@ fn split_filter(spec: &str) -> (&str, Option<String>) {
 }
 
 fn best_video(formats: &[Format], worst: bool) -> Option<Format> {
-    let mut c: Vec<&Format> = formats.iter().filter(|f| f.has_video()).collect();
+    // Like yt-dlp, bestvideo selects video-only streams; combined streams
+    // are left for the `best` fallback so we don't merge a file with itself.
+    let mut c: Vec<&Format> = formats.iter().filter(|f| f.has_video() && !f.has_audio()).collect();
     c.sort_by(|a, b| a.score_video().partial_cmp(&b.score_video()).unwrap_or(std::cmp::Ordering::Equal));
     if worst { c.first().map(|f| (*f).clone()) } else { c.last().map(|f| (*f).clone()) }
 }
@@ -154,6 +156,18 @@ mod tests {
         assert_eq!(select(&fmts, "bestvideo+bestaudio/best").unwrap().format_id(), "hls_aac_160k");
         assert_eq!(select(&fmts, "bestaudio/best").unwrap().format_id(), "hls_aac_160k");
         assert_eq!(select(&fmts, "worst").unwrap().format_id(), "hls_aac_96k");
+    }
+
+    #[test]
+    fn combined_only_falls_back_to_best() {
+        let fmts = vec![
+            f("sd", 0, "avc", "aac", 100.0),
+            f("hd", 0, "avc", "aac", 200.0),
+        ];
+        assert!(select(&fmts, "bestvideo+bestaudio").is_err());
+        let sel = select(&fmts, "bestvideo+bestaudio/best").unwrap();
+        assert!(matches!(sel, Selected::Single(_)));
+        assert_eq!(sel.format_id(), "hd");
     }
 
     #[test]

@@ -233,8 +233,22 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
         ]);
 
     for url in &urls {
+        let is_facebook = extractor::facebook::is_facebook_url(url);
         let is_soundcloud = extractor::soundcloud::is_soundcloud_url(url);
-        let (mut info, mut used_client, video_id, is_music, yt_opts) = if is_soundcloud {
+        let (mut info, mut used_client, video_id, is_music, yt_opts) = if is_facebook {
+            let info = extractor::facebook::extract(&http, url)
+                .await
+                .with_context(|| format!("extracting Facebook URL '{}'", url))?;
+            if cli.verbose && !cli.quiet {
+                out.stderr_ln(&format!(
+                    "[facebook] {}: {} formats",
+                    info.id,
+                    info.formats.len()
+                ));
+            }
+            let vid = info.id.clone();
+            (info, "facebook".to_string(), vid, false, None)
+        } else if is_soundcloud {
             let info = extractor::soundcloud::extract(&http, url)
                 .await
                 .with_context(|| format!("extracting SoundCloud URL '{}'", url))?;
@@ -269,7 +283,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
         // VisionOS tokens are uncapped; other clients may be server-capped.
         // VisionOS occasionally fails transiently (bot checks) — retry extraction
         // a couple of times before accepting a fallback client's tokens.
-        if !is_soundcloud && !matches!(used_client.as_str(), "visionos" | "ios_producer") && client_names.iter().any(|c| c == "visionos") {
+        if !is_soundcloud && !is_facebook && !matches!(used_client.as_str(), "visionos" | "ios_producer") && client_names.iter().any(|c| c == "visionos") {
             if let Some(opts) = yt_opts.as_ref() {
                 for _ in 0..2 {
                     extractor::youtube::invalidate_tv_cache(proxy_opt, None);
@@ -432,7 +446,15 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
                 Selected::Merge(_, a) => (a.clone(), a.ext.clone()),
             };
             info.selected_format_id = Some(src_fmt.format_id.clone());
-            let target_ext = postprocess::audio_ext_for(&cli.audio_format, &src_ext);
+            let target_ext = if cli.audio_format == "best" && src_fmt.is_combined() {
+                match src_ext.as_str() {
+                    "mp4" => "m4a".to_string(),
+                    "webm" => "ogg".to_string(),
+                    _ => src_ext.clone(),
+                }
+            } else {
+                postprocess::audio_ext_for(&cli.audio_format, &src_ext)
+            };
             info.ext = target_ext.clone();
             let mut dest_name = expand_output(&cli, &info);
             dest_name = replace_ext(&dest_name, &target_ext);
@@ -446,7 +468,7 @@ async fn run(cli: cli::Cli, out: Arc<OutputSink>) -> Result<()> {
             }
             let tmp = out_dir.join(format!("{}.f{}.{}", strip_ext(&dest_name), src_fmt.format_id, src_ext));
             download_format(&http, &src_fmt, &tmp, &cli, &info.id, info.hls_manifest_url.as_deref(), &out).await?;
-            if cli.audio_format == "best" && target_ext == src_ext {
+            if cli.audio_format == "best" && target_ext == src_ext && !src_fmt.has_video() {
                 tokio::fs::rename(&tmp, &dest).await?;
             } else {
                 let bin = postprocess::ffmpeg_bin(cli.ffmpeg_location.as_deref());

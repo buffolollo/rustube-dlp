@@ -510,12 +510,293 @@ fn soundcloud_video_json(info: &VideoInfo, single: bool, original_url: &str, req
     Value::Object(map)
 }
 
+fn fb_headers() -> Value {
+    json!({
+        "User-Agent": "facebookexternalhit/1.1",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-us,en;q=0.5",
+        "Sec-Fetch-Mode": "navigate",
+    })
+}
+
+fn fb_format_json(f: &Format) -> Value {
+    if f.format_id == "sd" || f.format_id == "hd" {
+        let quality = if f.format_id == "sd" { -3 } else { -2 };
+        return json!({
+            "format_id": f.format_id,
+            "quality": quality,
+            "url": opt_str(&f.url),
+            "http_headers": fb_headers(),
+            "downloader_options": json!({"http_chunk_size": 262144000u64}),
+            "protocol": f.protocol,
+            "ext": f.ext,
+            "video_ext": "mp4",
+            "audio_ext": "none",
+            "vbr": Value::Null,
+            "abr": Value::Null,
+            "tbr": Value::Null,
+            "resolution": Value::Null,
+            "dynamic_range": "SDR",
+            "aspect_ratio": Value::Null,
+            "filesize_approx": Value::Null,
+            "format": format!("{} - unknown", f.format_id),
+        });
+    }
+    let has_v = f.has_video();
+    let has_a = f.has_audio();
+    let is_audio = has_a && !has_v;
+    let abr = f.abr.or(if is_audio { f.tbr } else { None });
+    let vbr = if has_v { f.tbr } else { None };
+    let resolution = if is_audio { "audio only".to_string() } else { f.resolution() };
+    let note = f.format_note.as_deref().unwrap_or("unknown");
+    let format_str = if is_audio {
+        format!("{} - {} ({})", f.format_id, resolution, note)
+    } else {
+        format!("{} - {} ({})", f.format_id, resolution, note)
+    };
+    let container = if is_audio || (has_v && !has_a) {
+        json!(format!("{}_dash", f.ext))
+    } else {
+        Value::Null
+    };
+    json!({
+        "format_id": f.format_id,
+        "format_note": opt_str(&f.format_note),
+        "ext": f.ext,
+        "protocol": f.protocol,
+        "vcodec": if has_v { f.vcodec.clone() } else { "none".to_string() },
+        "acodec": if has_a { f.acodec.clone() } else { "none".to_string() },
+        "width": opt_i64(f.width),
+        "height": opt_i64(f.height),
+        "fps": opt_f64_num(f.fps),
+        "tbr": opt_f64_num(f.tbr),
+        "vbr": opt_f64_num(vbr),
+        "abr": opt_f64_num(abr),
+        "asr": opt_i64(f.asr),
+        "filesize": opt_u64(f.filesize),
+        "filesize_approx": opt_u64(f.filesize_approx),
+        "quality": Value::Null,
+        "dynamic_range": if has_v {
+            json!(f.dynamic_range.clone().unwrap_or_else(|| "SDR".into()))
+        } else {
+            Value::Null
+        },
+        "resolution": resolution,
+        "aspect_ratio": Value::Null,
+        "container": container,
+        "http_headers": fb_headers(),
+        "downloader_options": json!({"http_chunk_size": 262144000u64}),
+        "format": format_str,
+        "url": opt_str(&f.url),
+        "video_ext": if has_v { json!(f.ext) } else { json!("none") },
+        "audio_ext": if is_audio { json!(f.ext) } else { json!("none") },
+        "language": opt_str(&f.language),
+        "preference": Value::Null,
+        "source_preference": -1,
+        "has_drm": false,
+        "available_at": json!(now_secs()),
+    })
+}
+
+fn facebook_video_json(
+    info: &VideoInfo,
+    single: bool,
+    original_url: &str,
+    requested: &[Format],
+) -> Value {
+    let mut map = Map::new();
+    let put = |m: &mut Map<String, Value>, k: &str, v: Value| {
+        m.insert(k.to_string(), v);
+    };
+    let webpage = info.webpage_url.clone().unwrap_or_else(|| original_url.to_string());
+    let (basename, domain) = match webpage.split_once("://") {
+        Some((_, rest)) => {
+            let host = rest.split('/').next().unwrap_or("");
+            let domain = host.strip_prefix("www.").unwrap_or(host).to_string();
+            let path = rest.splitn(2, '/').nth(1).unwrap_or("");
+            let base = path.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+            (base, domain)
+        }
+        None => (String::new(), String::new()),
+    };
+
+    put(&mut map, "title", json!(info.title));
+    put(&mut map, "description", opt_str(&info.description));
+    put(&mut map, "uploader", opt_str(&info.uploader));
+    put(&mut map, "uploader_id", opt_str(&info.uploader_id));
+    if info.uploader_url.is_some() {
+        put(&mut map, "uploader_url", opt_str(&info.uploader_url));
+    }
+    if info.thumbnail.is_some() {
+        put(&mut map, "thumbnail", opt_str(&info.thumbnail));
+    }
+    put(&mut map, "view_count", opt_i64(info.view_count));
+    put(&mut map, "concurrent_view_count", json!(0));
+    let dur = info
+        .duration_ms
+        .map(|ms| num(ms as f64 / 1000.0))
+        .or_else(|| info.duration.map(|d| num(d as f64)))
+        .unwrap_or(Value::Null);
+    put(&mut map, "duration", dur);
+    put(&mut map, "id", json!(info.id));
+    put(
+        &mut map,
+        "formats",
+        Value::Array(info.formats.iter().map(fb_format_json).collect()),
+    );
+    put(&mut map, "timestamp", opt_i64(info.timestamp));
+    put(&mut map, "automatic_captions", json!({}));
+    put(&mut map, "subtitles", json!({}));
+    put(&mut map, "webpage_url", json!(webpage));
+    put(&mut map, "original_url", json!(original_url));
+    put(&mut map, "webpage_url_basename", json!(basename));
+    put(&mut map, "webpage_url_domain", json!(domain));
+    put(&mut map, "extractor", json!("facebook"));
+    put(&mut map, "extractor_key", json!("Facebook"));
+    put(&mut map, "playlist", Value::Null);
+    put(&mut map, "playlist_index", Value::Null);
+    put(&mut map, "display_id", json!(info.id));
+    put(&mut map, "fulltitle", json!(info.title));
+    put(
+        &mut map,
+        "duration_string",
+        info.duration.map(|d| json!(duration_string(d))).unwrap_or(Value::Null),
+    );
+    put(&mut map, "upload_date", opt_str(&info.upload_date));
+    put(&mut map, "release_year", Value::Null);
+    put(&mut map, "requested_subtitles", Value::Null);
+    put(&mut map, "_has_drm", Value::Null);
+    put(&mut map, "epoch", json!(now_secs()));
+    if !info.thumbnails.is_empty() {
+        put(&mut map, "thumbnails", Value::Array(info.thumbnails.clone()));
+    }
+
+    let req: Vec<Format> = if requested.is_empty() {
+        info.formats
+            .iter()
+            .max_by(|a, b| {
+                a.score_video()
+                    .partial_cmp(&b.score_video())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .cloned()
+            .into_iter()
+            .collect()
+    } else {
+        requested.to_vec()
+    };
+
+    let mut selected_top = Map::new();
+    let mut filename = default_filename(info, &info.ext);
+    let mut requested_formats: Option<Vec<Value>> = None;
+
+    if req.len() == 1 {
+        if let Value::Object(m) = fb_format_json(&req[0]) {
+            selected_top = m;
+        }
+        let merged_ext = req[0].ext.clone();
+        filename = default_filename(info, &merged_ext);
+    } else if req.len() >= 2 {
+        let v = &req[0];
+        let a = &req[1];
+        let vj = fb_format_json(v);
+        let aj = fb_format_json(a);
+        let ext = if v.ext == a.ext {
+            v.ext.clone()
+        } else if v.ext == "mp4" && (a.ext == "m4a" || a.ext == "mp4") {
+            "mp4".to_string()
+        } else {
+            "mkv".to_string()
+        };
+        filename = default_filename(info, &ext);
+        let fstr = |j: &Value| j.get("format").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let num_or = |f: &Format| f.tbr.unwrap_or(0.0);
+        put(&mut selected_top, "format_id", json!(format!("{}+{}", v.format_id, a.format_id)));
+        put(&mut selected_top, "format", json!(format!("{}+{}", fstr(&vj), fstr(&aj))));
+        put(&mut selected_top, "format_note", json!(format!("{}+{}", v.format_note.as_deref().unwrap_or(""), a.format_note.as_deref().unwrap_or(""))));
+        put(&mut selected_top, "ext", json!(ext));
+        put(&mut selected_top, "protocol", json!(format!("{}+{}", v.protocol, a.protocol)));
+        put(&mut selected_top, "vcodec", json!(v.vcodec));
+        put(&mut selected_top, "acodec", json!(a.acodec));
+        put(&mut selected_top, "width", opt_i64(v.width));
+        put(&mut selected_top, "height", opt_i64(v.height));
+        put(&mut selected_top, "fps", opt_f64_num(v.fps));
+        put(&mut selected_top, "resolution", json!(v.resolution()));
+        put(&mut selected_top, "aspect_ratio", Value::Null);
+        put(&mut selected_top, "dynamic_range", json!(v.dynamic_range.clone().unwrap_or_else(|| "SDR".into())));
+        put(&mut selected_top, "tbr", opt_f64_num(Some(num_or(v) + num_or(a))));
+        put(&mut selected_top, "vbr", opt_f64_num(v.tbr));
+        put(&mut selected_top, "abr", opt_f64_num(a.abr.or(a.tbr)));
+        put(&mut selected_top, "asr", opt_i64(a.asr));
+        put(&mut selected_top, "audio_channels", json!(2));
+        put(&mut selected_top, "language", opt_str(&a.language));
+        let approx = match (v.filesize_approx, a.filesize_approx) {
+            (Some(x), Some(y)) => Some(x + y),
+            (Some(x), None) | (None, Some(x)) => Some(x),
+            _ => None,
+        };
+        put(&mut selected_top, "filesize_approx", opt_u64(approx));
+        requested_formats = Some(vec![vj, aj]);
+    }
+
+    for (k, v) in selected_top.clone() {
+        map.insert(k, v);
+    }
+    if let Some(rf) = &requested_formats {
+        put(&mut map, "requested_formats", Value::Array(rf.clone()));
+    }
+
+    let mut section = selected_top.clone();
+    put(&mut section, "_filename", json!(filename));
+    put(&mut section, "filename", json!(filename));
+    if let Some(rf) = requested_formats {
+        put(&mut section, "requested_formats", Value::Array(rf));
+    }
+    put(&mut section, "_type", json!("video"));
+    put(&mut section, "__write_download_archive", json!(false));
+    put(
+        &mut section,
+        "_version",
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "current_git_head": Value::Null,
+            "release_git_head": Value::Null,
+            "repository": "yt-dlp/yt-dlp",
+        }),
+    );
+
+    put(&mut map, "_type", json!("video"));
+    put(
+        &mut map,
+        "_version",
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "current_git_head": Value::Null,
+            "release_git_head": Value::Null,
+            "repository": "yt-dlp/yt-dlp",
+        }),
+    );
+    if single {
+        map.remove("filename");
+        map.remove("_filename");
+        put(&mut map, "requested_downloads", json!([section]));
+    } else {
+        put(&mut map, "filename", json!(filename));
+        put(&mut map, "_filename", json!(filename));
+        map.remove("requested_downloads");
+    }
+    Value::Object(map)
+}
+
 /// Build the yt-dlp-shaped info dict for `-j` (single=false) or `-J`
 /// (single=true). `requested` is the default-selected format list
 /// (1 entry, or [video, audio] for a merged selection).
 pub fn video_json(info: &VideoInfo, single: bool, original_url: &str, requested: &[Format]) -> Value {
     if info.extractor.eq_ignore_ascii_case("soundcloud") {
         return soundcloud_video_json(info, single, original_url, requested);
+    }
+    if info.extractor.eq_ignore_ascii_case("facebook") {
+        return facebook_video_json(info, single, original_url, requested);
     }
     let base = serde_json::to_value(info).unwrap_or(Value::Null);
     let mut map = match base {
